@@ -4,9 +4,10 @@ FingerTips: geometry and drawing of the magnifier and the selection handles.
 While you drag, the magnifier shows a zoomed copy of the page around the end
 of the selection, near it, so the words under your fingertip stay
 readable. It is placed from that end, not from the finger, so it moves only
-when the selection does — cheaper on e-ink. The handles are teardrops below
-their lines at both ends of the selection (the start one below the first
-line, the stop one below the last), so the finger grabs them from below.
+when the selection does — cheaper on e-ink. The handles are Android-style
+(round body, one square corner) below their lines at both ends of the
+selection, the corner pointing into the text, so the finger grabs them from
+below.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -127,60 +128,51 @@ local function averageLineHeight(lines)
 end
 Panel.averageLineHeight = averageLineHeight
 
--- The two handles are both "lower" handles, like Android's stop handle: a
--- round knob below the line with a tapered tail reaching its bottom edge.
--- The start one sits below the first line, the stop one below the last.
+-- The handles are Android/Material style: a round body with one square
+-- corner. Both sit below their line, the corner pointing into the selection:
+-- the start handle's corner is its top-right, the stop handle's its top-left.
 function Panel.handleGeometry(lines)
     local first, last = lines[1], lines[#lines]
     local line_h = averageLineHeight(lines)
     local r = math.max(3, math.floor(line_h * 0.3 + 0.5))
-    local gap = r * 1.6
     local start = {
-        tip_x = first.x, tip_y = first.y + first.h,
-        knob_x = first.x, knob_y = first.y + first.h + gap,
+        corner_x = first.x, corner_y = first.y + first.h,
+        center_x = first.x - r, center_y = first.y + first.h + r,
+        r = r,
     }
     local stop = {
-        tip_x = last.x + last.w, tip_y = last.y + last.h,
-        knob_x = last.x + last.w, knob_y = last.y + last.h + gap,
+        corner_x = last.x + last.w, corner_y = last.y + last.h,
+        center_x = last.x + last.w + r, center_y = last.y + last.h + r,
+        r = r,
     }
     local function rect(hd)
-        local x0 = math.min(hd.tip_x, hd.knob_x - r)
-        local x1 = math.max(hd.tip_x, hd.knob_x + r)
-        local y0 = math.min(hd.tip_y, hd.knob_y - r)
-        local y1 = math.max(hd.tip_y, hd.knob_y + r)
+        local x0 = math.min(hd.corner_x, hd.center_x - r)
+        local x1 = math.max(hd.corner_x, hd.center_x + r)
+        local y0 = math.min(hd.corner_y, hd.center_y - r)
+        local y1 = math.max(hd.corner_y, hd.center_y + r)
         return Geom:new{ x = x0 - 1, y = y0 - 1, w = x1 - x0 + 2, h = y1 - y0 + 2 }
     end
     return {
-        start = start, stop = stop, r = r, gap = gap,
+        start = start, stop = stop, r = r, depth = 2 * r,
         region = rect(start):combine(rect(stop)),
     }
 end
 
--- Fills the tapered tail: a triangle from a base 2r wide at the knob centre
--- to a point at the selection edge.
-local function paintTail(bb, cx, cy, tip_x, tip_y, r)
-    local len = math.abs(tip_y - cy)
-    if len < 1 then return end
-    local dir = tip_y > cy and 1 or -1
-    for i = 0, len - 1 do
-        local y = math.floor(cy + dir * i + 0.5)
-        local t = i / len
-        local half = r * (1 - t)
-        if half >= 0.5 then
-            local x = math.floor(cx - half + 0.5)
-            local w = math.max(1, math.floor(2 * half + 0.5))
-            bb:paintRect(x, y, w, 1, Blitbuffer.COLOR_BLACK)
-        end
-    end
-    -- A tiny point at the very edge, so the tail visibly meets the text.
-    bb:paintRect(math.floor(tip_x + 0.5), math.floor(tip_y + 0.5), 1, 1, Blitbuffer.COLOR_BLACK)
+-- One handle: a filled circle plus the quadrant between its centre and the
+-- square corner (the union is the Android droplet shape).
+local function drawHandle(bb, hd, dx, dy)
+    local r = hd.r
+    local cx = math.floor(hd.center_x + dx + 0.5)
+    local cy = math.floor(hd.center_y + dy + 0.5)
+    local sx = math.floor(math.min(hd.center_x, hd.corner_x) + dx + 0.5)
+    local sy = math.floor(math.min(hd.center_y, hd.corner_y) + dy + 0.5)
+    bb:paintRect(sx, sy, r, r, Blitbuffer.COLOR_BLACK)
+    bb:paintCircle(cx, cy, r, Blitbuffer.COLOR_BLACK)
 end
 
 local function drawHandles(bb, hg, dx, dy)
     for _, hd in ipairs({ hg.start, hg.stop }) do
-        paintTail(bb, hd.knob_x + dx, hd.knob_y + dy, hd.tip_x + dx, hd.tip_y + dy, hg.r)
-        bb:paintCircle(math.floor(hd.knob_x + dx + 0.5), math.floor(hd.knob_y + dy + 0.5),
-            hg.r, Blitbuffer.COLOR_BLACK)
+        drawHandle(bb, hd, dx, dy)
     end
 end
 
@@ -271,8 +263,8 @@ function Panel.computeLayout(lines, opts)
     local region = layout.handles.region
     local s, e = layout.handles.start, layout.handles.stop
     table.insert(layout.parts, string.format("h%.1f,%.1f,%.1f,%.1f;%.1f,%.1f,%.1f,%.1f;%d",
-        s.tip_x, s.tip_y, s.knob_x, s.knob_y,
-        e.tip_x, e.tip_y, e.knob_x, e.knob_y, layout.handles.r))
+        s.corner_x, s.corner_y, s.center_x, s.center_y,
+        e.corner_x, e.corner_y, e.center_x, e.center_y, layout.handles.r))
 
     if opts.focus then
         local loupe = Panel.computeLoupe(opts.focus, line_h, opts.border, opts.radius)

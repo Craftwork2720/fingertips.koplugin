@@ -43,7 +43,7 @@ Long-press a word and, without lifting, drag.
 
 ### After you lift your finger
 
-- **Android-style handles** (teardrops) sit below both ends of the selection. **Drag either handle** to adjust the selection: the popup goes away while you adjust, and comes back when you let go. The selection edge stays at the handle rather than under your finger, so the selected line stays visible; the magnifier appears when you pause.
+- **Android-style handles** (a round body with a square corner) sit below both ends of the selection. **Drag either handle** to adjust the selection: the popup goes away while you adjust, and comes back when you let go. The selection edge stays at the handle rather than under your finger, so the selected line stays visible; the magnifier appears when you pause.
 - A **compact menu** appears above the selection, or below it when there's no room. It has the same buttons as KOReader's own highlight popup, including buttons that other plugins add. (You can turn this off under **Use FingerTips menu** and keep your usual menu.)
 - It shows a few actions at a time. **More** shows the next set, and wraps around to the first set.
 - **Tap elsewhere** to close the popup and drop the selection, as usual. **Long-press elsewhere** to start a new selection.

@@ -445,7 +445,7 @@ function FingerTips:barPosition(w, h)
     -- Both handles sit below their lines, so above the selection the bar
     -- needs little air; below it, it has to clear the stop handle.
     local gap_above = Screen:scaleBySize(8)
-    local gap_below = hg.gap + hg.r + Screen:scaleBySize(6)
+    local gap_below = hg.depth + Screen:scaleBySize(6)
     local top = lines[1].y
     local bottom = lines[#lines].y + lines[#lines].h
     local left, right = math.huge, -math.huge
@@ -472,16 +472,19 @@ end
 -- Handles
 ---------------------------------------------------------------------------
 
-local function distanceToSegment(px, py, x1, y1, x2, y2)
-    local dx, dy = x2 - x1, y2 - y1
-    local len2 = dx * dx + dy * dy
-    local t = 0
-    if len2 > 0 then
-        t = ((px - x1) * dx + (py - y1) * dy) / len2
-        t = math.max(0, math.min(1, t))
-    end
-    local qx, qy = x1 + t * dx, y1 + t * dy
-    return math.sqrt((px - qx) ^ 2 + (py - qy) ^ 2)
+-- Distance from pos to one Android-style handle: its round body (a circle)
+-- or the square corner reaching into the selection.
+local function distanceToHandle(pos, hd)
+    local dx, dy = pos.x - hd.center_x, pos.y - hd.center_y
+    local d_circle = math.sqrt(dx * dx + dy * dy) - hd.r
+    if d_circle < 0 then d_circle = 0 end
+    local x0 = math.min(hd.center_x, hd.corner_x)
+    local x1 = math.max(hd.center_x, hd.corner_x)
+    local y0 = math.min(hd.center_y, hd.corner_y)
+    local y1 = math.max(hd.center_y, hd.corner_y)
+    local ddx = math.max(x0 - pos.x, 0, pos.x - x1)
+    local ddy = math.max(y0 - pos.y, 0, pos.y - y1)
+    return math.min(d_circle, math.sqrt(ddx * ddx + ddy * ddy))
 end
 
 -- The handle under pos, if any: { which = "start"|"stop", dx, dy }, where
@@ -493,19 +496,18 @@ function FingerTips:handleAt(pos)
     local hg = layout.handles
     local lines = self:getLineBoxes()
     if not lines then return nil end
-    local reach = math.max(Screen:scaleBySize(30), hg.r * 2.5)
+    local reach = math.max(Screen:scaleBySize(14), hg.r)
     local best, best_d
     for _, which in ipairs({ "start", "stop" }) do
         local hd = hg[which]
-        -- Anywhere along the teardrop: the knob, its tail, or the edge.
-        local d = distanceToSegment(pos.x, pos.y, hd.tip_x, hd.tip_y, hd.knob_x, hd.knob_y)
+        local d = distanceToHandle(pos, hd)
         if d <= reach and (not best_d or d < best_d) then
             best, best_d = which, d
         end
     end
     if not best then return nil end
     local hd = hg[best]
-    local ex = best == "start" and hd.tip_x + 1 or hd.tip_x - 1
+    local ex = best == "start" and hd.corner_x + 1 or hd.corner_x - 1
     local ey = best == "start"
         and (lines[1].y + lines[1].h / 2)
         or (lines[#lines].y + lines[#lines].h / 2)
@@ -547,7 +549,7 @@ function FingerTips:moveHandle(pos, dx, dy)
     self.handle_dx = dx or 0
     self.handle_dy = dy or 0
     -- The handle keeps the offset it was grabbed with, like Android: the
-    -- selection edge stays at the teardrop, off the finger, so the finger
+    -- selection edge stays at the handle, off the finger, so the finger
     -- doesn't cover the text being selected.
     self:panTo(Geom:new{
         x = pos.x + self.handle_dx,
