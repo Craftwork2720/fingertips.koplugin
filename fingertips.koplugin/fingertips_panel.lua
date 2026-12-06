@@ -134,7 +134,7 @@ Panel.averageLineHeight = averageLineHeight
 function Panel.handleGeometry(lines)
     local first, last = lines[1], lines[#lines]
     local line_h = averageLineHeight(lines)
-    local r = math.max(3, math.floor(line_h * 0.3 + 0.5))
+    local r = math.max(4, math.floor(line_h * 0.4 + 0.5))
     local start = {
         corner_x = first.x, corner_y = first.y + first.h,
         center_x = first.x - r, center_y = first.y + first.h + r,
