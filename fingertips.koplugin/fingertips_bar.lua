@@ -29,7 +29,7 @@ local Bar = InputContainer:extend{
     hl = nil,       -- the reader's ReaderHighlight
     actions = nil,  -- from Actions.forBar()
     rows = 1,
-    border = 3,     -- screen-scaled units, like the panel's outline
+    border = 3,     -- pixels, like a frame's bordersize (the plugin passes its own)
     radius = 9,
 }
 
@@ -136,7 +136,7 @@ end
 -- Builds the frame for the current set. All sets get the same width (the
 -- widest one needs), so More doesn't make the bar jump around.
 function Bar:build()
-    local border = math.max(1, Screen:scaleBySize(self.border))
+    local border = math.max(1, self.border)
     local margin = Screen:scaleBySize(6)
     local max_w = Screen:getWidth() - 2 * margin - 2 * border
     if not self.table_w then
@@ -151,7 +151,7 @@ function Bar:build()
     if self.frame then self.frame:free() end
     self.frame = FrameContainer:new{
         bordersize = border,
-        radius = Screen:scaleBySize(self.radius),
+        radius = self.radius,
         padding = 0,
         margin = 0,
         background = Blitbuffer.COLOR_WHITE,

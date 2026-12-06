@@ -164,7 +164,8 @@ end
 
 --[[
 Works out what to draw. lines: screen boxes of the selected lines, top to
-bottom. opts: lift (line heights), border and radius (screen-scaled units),
+bottom. opts: lift (line heights), border and radius (pixels, already
+screen-scaled),
 with_handles, and panel_line: the line box
 the panel copies (no panel without one). All the selected lines stay dark in
 the copy.
@@ -199,8 +200,8 @@ end
 
 -- line: the line box to copy; keep_lines: the selected lines (left dark).
 function Panel.computePanel(line, opts, screen_w, screen_h, keep_lines)
-    local border = math.max(1, Screen:scaleBySize(opts.border))
-    local radius = Screen:scaleBySize(opts.radius)
+    local border = math.max(1, opts.border)
+    local radius = opts.radius
 
     local line_h = line.h
     local lift = math.floor(line_h * opts.lift + 0.5)

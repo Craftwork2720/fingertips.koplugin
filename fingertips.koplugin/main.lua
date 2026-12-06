@@ -26,6 +26,7 @@ How it hooks in:
 
 local Device = require("device")
 local Geom = require("ui/geometry")
+local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
@@ -62,11 +63,12 @@ local LOCK_ON_UP = -0.5
 -- starts at least this far inside its line, so a small wobble can't move it.
 local LOCK_EDGE = 0.3
 
--- Outline thickness and corner radius of the copy, in KOReader's
--- screen-scaled units (Screen:scaleBySize), so they look about the same
--- size on any screen.
-local BORDER = 3
-local RADIUS = 9
+-- Outline thickness and corner radius of the copy. The outline uses
+-- KOReader's own window-frame border, so it is exactly as thick as the
+-- frames of KOReader's menus and dialogs; the radius is in
+-- Screen:scaleBySize units.
+local BORDER = Size.border.window
+local RADIUS = Screen:scaleBySize(9)
 
 
 -- Not is_doc_only: the plugin also loads in the file browser, so its
@@ -429,7 +431,7 @@ function FingerTips:barPosition(w, h)
     end
     local line_h = Panel.averageLineHeight(lines)
     local hg = Panel.handleGeometry(lines)
-    local border = math.max(1, Screen:scaleBySize(self.border))
+    local border = math.max(1, self.border)
     local gap = math.floor(line_h * (self.lift - 1 - Panel.CONTEXT_V) + 0.5) - border
     gap = math.max(gap, 2 * hg.r + Screen:scaleBySize(4))
     local top = lines[1].y
