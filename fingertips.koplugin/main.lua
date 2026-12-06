@@ -98,6 +98,7 @@ local FingerTips = WidgetContainer:extend{
 function FingerTips:init()
     self.enabled = G_reader_settings:nilOrTrue("fingertips_enabled")
     self.show_menu = G_reader_settings:nilOrTrue("fingertips_menu")
+    self.show_loupe = G_reader_settings:nilOrTrue("fingertips_loupe")
     self.border = BORDER
     self.radius = RADIUS
     self.focus = nil  -- screen point the magnifier centres on (the selection end)
@@ -341,7 +342,7 @@ end
 -- moment: while it moves it would be a blur of e-ink refreshes, and a live
 -- zoom is unreadable. The handles stay visible throughout.
 function FingerTips:showLoupeNow()
-    self.loupe_visible = true
+    self.loupe_visible = self.show_loupe
     if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
 end
 
@@ -351,6 +352,7 @@ function FingerTips:hideLoupe()
 end
 
 function FingerTips:scheduleLoupe()
+    if not self.show_loupe then return end
     if not self.loupe_timer then
         self.loupe_timer = function() self:onLoupePause() end
     end
@@ -359,7 +361,7 @@ function FingerTips:scheduleLoupe()
 end
 
 function FingerTips:onLoupePause()
-    if self.phase == "drag" or self.phase == "handle" then
+    if self.show_loupe and (self.phase == "drag" or self.phase == "handle") then
         self.loupe_visible = true
         self:update()
     end
@@ -409,7 +411,8 @@ function FingerTips:update()
             layout = Panel.computeLayout(lines, {
                 border = self.border,
                 radius = self.radius,
-                focus = magnify and self.loupe_visible and self.focus or nil,
+                focus = magnify and self.show_loupe and self.loupe_visible
+                    and self.focus or nil,
                 no_handles = self.phase == "drag",
                 hide_handle = hide_handle,
             })
@@ -655,6 +658,20 @@ function FingerTips:addToMainMenu(menu_items)
                     G_reader_settings:saveSetting("fingertips_menu", self.show_menu)
                     if not self.show_menu then
                         self:closeBar()
+                    end
+                end,
+            },
+            {
+                text = _("Magnifier"),
+                help_text = _("Off: the zoomed preview is not shown; selecting and the handles are unchanged."),
+                enabled_func = function() return self.enabled end,
+                checked_func = function() return self.show_loupe end,
+                callback = function()
+                    self.show_loupe = not self.show_loupe
+                    G_reader_settings:saveSetting("fingertips_loupe", self.show_loupe)
+                    if not self.show_loupe then
+                        self:hideLoupe()
+                        self:update()
                     end
                 end,
             },

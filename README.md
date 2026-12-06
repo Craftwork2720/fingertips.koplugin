@@ -54,6 +54,7 @@ Top menu → Tools tab (wrench icon) → FingerTips (just below Profiles). These
 
 - **FingerTips on**: the main on/off switch. When it's off, selecting text works exactly as it does without the plugin.
 - **Use FingerTips menu**: keep this on to use FingerTips' compact menu above the selection. Turn it off if you'd rather keep the highlight menu you already use: KOReader's own, or another plugin's. FingerTips still works for selecting text, but when you lift your finger your usual menu appears.
+- **Magnifier**: keep this on for the zoomed preview that appears when you pause while selecting. Turn it off to leave it out; selecting and the handles work the same.
 - **Customize menu**: choose which actions appear and in what order. (Available while you're reading a book, when **Use FingerTips menu** is on.)
   - **One row per set** shows 3 actions plus More; **Two rows per set** shows 7 plus More.
   - You can move your most-used actions to the first set for easy access. Tap an action to pick it, then use **Move up** and **Move down**. Tap its box to put it in the menu or take it out entirely.
