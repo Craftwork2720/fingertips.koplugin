@@ -1,5 +1,7 @@
 # FingerTips
 
+> **This is a vibecoded, heavily modified fork of [FingerTips](https://github.com/ironicsans/fingertips.koplugin) by David Friedman.** The aim was to make selecting text in KOReader feel more like Android. Expect rough edges.
+
 A KOReader plugin that makes selecting text work more like it does on a phone. When you long-press and drag to highlight, your fingertip normally covers the words you're selecting. You can't even tell if you've selected the right words. And then when you let go, a pop-up with action options covers up your selection again. FingerTips solves both those problems.
 
 - When you pause while selecting, a **magnifier** appears above the selection, zoomed in on its end, so you can see the words your fingertip covers. **Handles** appear once you lift your finger.
@@ -68,7 +70,7 @@ Tested on the device while reading **EPUB** books. PDFs, comics and other fixed-
 
 ## Credits
 
-Written by David Friedman, working with [Claude](https://claude.com/claude-code), Anthropic's AI model.
+Original FingerTips by David Friedman, working with [Claude](https://claude.com/claude-code), Anthropic's AI model. This fork's selection rework is also vibecoded with Claude; see the note at the top.
 
 ## License
 
