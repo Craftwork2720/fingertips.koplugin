@@ -4,8 +4,9 @@ FingerTips
 While you hold and drag to select text, your fingertip covers the words you
 are selecting. FingerTips:
 
-  * shows a magnifier near the selection's end, like Android's: a zoomed
-    copy of the page there, so the words under your fingertip stay readable;
+  * while you hold still, shows a magnifier near the selection's end, like
+    Android's: a zoomed copy of the page there, so the words under your
+    fingertip stay readable (a live zoom is unreadable on e-ink);
   * selects whole words, snapping the end to word boundaries as you drag,
     and lets either end cross the other;
   * shows Android-style handles at both ends of the selection from the
@@ -57,6 +58,10 @@ end
 local BORDER = Size.border.window
 local RADIUS = Screen:scaleBySize(9)
 
+-- A live zoom is unreadable on e-ink, so the magnifier hides while the
+-- selection changes and comes back after this pause.
+local LOUPE_DELAY = 0.5
+
 
 -- Not is_doc_only: the plugin also loads in the file browser, so its
 -- settings are reachable from the home screen, not only while reading.
@@ -71,6 +76,8 @@ function FingerTips:init()
     self.border = BORDER
     self.radius = RADIUS
     self.focus = nil  -- screen point the magnifier centres on (the selection end)
+    self.loupe_visible = false
+    self.loupe_timer = nil
     -- nil: nothing shown; "drag": selecting (magnifier + handles);
     -- "bar": action bar shown (handles); "handle": dragging a handle
     -- (magnifier + handles)
@@ -110,6 +117,9 @@ function FingerTips:wrapHighlight()
                 -- word, as Android does, so dragging keeps the whole word.
                 plugin:anchorFromWord(this)
                 plugin.phase = "drag"
+                plugin:showLoupeNow() -- still holding: the zoom is readable
+            else
+                plugin:hideLoupe()
             end
         end
         plugin:update()
@@ -135,6 +145,7 @@ function FingerTips:wrapHighlight()
             -- out of the way until the finger leaves the corner.
             if plugin.phase then
                 saved_phase = saved_phase or plugin.phase
+                plugin:hideLoupe()
                 plugin.phase = nil
                 plugin:update()
             end
@@ -150,6 +161,7 @@ function FingerTips:wrapHighlight()
     local orig_onHoldRelease = hl.onHoldRelease
     hl.onHoldRelease = function(this, ...)
         saved_phase = nil
+        plugin:hideLoupe()
         -- Finger lifted: drop the magnifier before whatever comes next.
         if plugin.phase == "drag" or plugin.phase == "handle" then
             plugin.phase = nil
@@ -162,6 +174,7 @@ function FingerTips:wrapHighlight()
     local orig_clear = hl.clear
     hl.clear = function(this, ...)
         saved_phase = nil
+        plugin:hideLoupe()
         local ret = orig_clear(this, ...)
         plugin:closeBar()
         plugin.phase = nil
@@ -180,6 +193,7 @@ function FingerTips:wrapHighlight()
             if not ok then
                 logger.warn("FingerTips: could not show the action bar:", shown)
                 plugin:closeBar()
+                plugin:hideLoupe()
                 plugin.phase = nil
                 plugin:update()
             end
@@ -297,10 +311,44 @@ function FingerTips:snapToWord(pos)
     return Geom:new{ x = x, y = y, w = 0, h = 0 }
 end
 
+-- The magnifier is only shown once the selection has been still for a
+-- moment: while it moves it would be a blur of e-ink refreshes.
+function FingerTips:showLoupeNow()
+    self.loupe_visible = true
+    if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
+end
+
+function FingerTips:hideLoupe()
+    self.loupe_visible = false
+    if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
+end
+
+function FingerTips:scheduleLoupe()
+    if not self.loupe_timer then
+        self.loupe_timer = function() self:onLoupePause() end
+    end
+    UIManager:unschedule(self.loupe_timer)
+    UIManager:scheduleIn(LOUPE_DELAY, self.loupe_timer)
+end
+
+function FingerTips:onLoupePause()
+    if self.phase == "drag" or self.phase == "handle" then
+        self.loupe_visible = true
+        self:update()
+    end
+end
+
 -- Hands a snapped point to KOReader and moves the magnifier to it.
 function FingerTips:panTo(pos)
     local snapped = self:snapToWord(pos)
+    local changed = not self.focus
+        or self.focus.x ~= snapped.x or self.focus.y ~= snapped.y
     self.focus = { x = snapped.x, y = snapped.y }
+    if changed then
+        -- The selection moved: hide the zoom until the finger rests.
+        self.loupe_visible = false
+        self:scheduleLoupe()
+    end
     local ret
     if self._doPan then ret = self._doPan({ ges = "hold_pan", pos = snapped }) end
     self:update()
@@ -318,7 +366,7 @@ function FingerTips:update()
             layout = Panel.computeLayout(lines, {
                 border = self.border,
                 radius = self.radius,
-                focus = magnify and self.focus or nil,
+                focus = magnify and self.loupe_visible and self.focus or nil,
             })
         end
     end
@@ -349,6 +397,7 @@ function FingerTips:showBar()
     local actions = Actions.forBar(hl)
     if #actions == 0 then return false end
     self:closeBar()
+    self:hideLoupe()
     self.phase = "bar"
     self:update()
     local bar = Bar:new{
@@ -377,6 +426,7 @@ function FingerTips:onBarClosed(bar)
     local hl = self.ui.highlight
     if hl.highlight_dialog == bar then hl.highlight_dialog = nil end
     if self.phase == "bar" or self.phase == "handle" then
+        self:hideLoupe()
         self.phase = nil
         self:update()
     end
@@ -488,6 +538,7 @@ function FingerTips:beginHandleDrag(which)
     self.handle_dx = 0
     self.handle_dy = 0
     self.phase = "handle"
+    self:showLoupeNow() -- the finger just landed on the handle
     self:update()
 end
 
@@ -510,6 +561,7 @@ function FingerTips:endHandleDrag()
     -- stop it, as a normal release would.
     local hl = self.ui.highlight
     if hl._resetHoldTimer then pcall(hl._resetHoldTimer, hl, true) end
+    self:hideLoupe()
     self.phase = "bar"
     self.focus = nil
     self:update()
@@ -539,6 +591,7 @@ function FingerTips:addToMainMenu(menu_items)
                     G_reader_settings:saveSetting("fingertips_enabled", self.enabled)
                     if not self.enabled then
                         self:closeBar()
+                        self:hideLoupe()
                         self.phase = nil
                         self:update()
                     end

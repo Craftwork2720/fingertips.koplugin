@@ -2,7 +2,7 @@
 
 A KOReader plugin that makes selecting text work more like it does on a phone. When you long-press and drag to highlight, your fingertip normally covers the words you're selecting. You can't even tell if you've selected the right words. And then when you let go, a pop-up with action options covers up your selection again. FingerTips solves both those problems.
 
-- While you drag, a **magnifier floats above the selection**, zoomed in on its end, so you can see the words your fingertip covers.
+- When you pause while selecting, a **magnifier appears above the selection**, zoomed in on its end, so you can see the words your fingertip covers.
 - The selection **snaps to whole words**, like Android's, and either end can be dragged past the other.
 - **Android-style handles** at both ends let you adjust the selection after you lift your finger.
 - Dragging to the **next or previous page** stays KOReader's own: drag into the corner, as usual.
@@ -35,7 +35,7 @@ To uninstall, delete the folder.
 
 Long-press a word and, without lifting, drag.
 
-- A **magnifier** appears near the selection's end, near your finger, showing that part of the page zoomed in.
+- When your finger rests, a **magnifier** appears near the selection's end, showing that part of the page zoomed in. While you keep moving it stays out of the way, since a live zoom is hard to read on e-ink.
 - The selection **covers whole words** as you drag; moving to another line extends it to the end of the word under your finger.
 - Drag **backwards** (up or to the left) to extend the selection the other way. Either end can be dragged past the other.
 - **Onto the next page:** drag into the bottom-right corner (or top-left), as in KOReader without the plugin.
@@ -43,7 +43,7 @@ Long-press a word and, without lifting, drag.
 
 ### After you lift your finger
 
-- **Android-style handles** (teardrops) sit below both ends of the selection. **Drag either handle** to adjust the selection: the popup goes away while you adjust, and comes back when you let go. The selection edge stays at the handle rather than under your finger, so the selected line stays visible, and the magnifier appears near the selection's end.
+- **Android-style handles** (teardrops) sit below both ends of the selection. **Drag either handle** to adjust the selection: the popup goes away while you adjust, and comes back when you let go. The selection edge stays at the handle rather than under your finger, so the selected line stays visible; the magnifier appears when you pause.
 - A **compact menu** appears above the selection, or below it when there's no room. It has the same buttons as KOReader's own highlight popup, including buttons that other plugins add. (You can turn this off under **Use FingerTips menu** and keep your usual menu.)
 - It shows a few actions at a time. **More** shows the next set, and wraps around to the first set.
 - **Tap elsewhere** to close the popup and drop the selection, as usual. **Long-press elsewhere** to start a new selection.
