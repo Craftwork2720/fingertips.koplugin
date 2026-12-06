@@ -4,9 +4,8 @@ FingerTips
 While you hold and drag to select text, your fingertip covers the words you
 are selecting. FingerTips:
 
-  * shows a magnifier above your finger, like Android's: a zoomed copy of
-    the page around the end of the selection, so the words under your
-    fingertip stay readable;
+  * shows a magnifier near the selection's end, like Android's: a zoomed
+    copy of the page there, so the words under your fingertip stay readable;
   * selects whole words, snapping the end to word boundaries as you drag,
     and lets either end cross the other;
   * shows Android-style handles at both ends of the selection from the
@@ -17,7 +16,7 @@ are selecting. FingerTips:
     set and wraps around);
   * lets you drag either handle to adjust the selection: the bar steps aside
     and the magnifier comes back while you drag;
-  * scrolls the page when you drag the end to the top or bottom edge.
+  * leaves selecting across pages to KOReader's own corner dragging.
 
 How it hooks in:
   * Drawing: a ReaderView "view module", painted after the page and its
@@ -29,7 +28,6 @@ How it hooks in:
 ]]
 
 local Device = require("device")
-local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
@@ -44,12 +42,14 @@ local Panel = require("fingertips_panel")
 
 local Screen = Device.screen
 
--- Auto-scroll while the end of the selection is dragged to an edge: the
--- page scrolls in steps, like Android, until the finger leaves the edge.
-local EDGE_ZONE = 0.07          -- of the screen height, at top and bottom
-local SCROLL_STEP = 1 / 3       -- of the screen height, per step
-local SCROLL_FIRST_DELAY = 0.5  -- seconds of holding at the edge before it starts
-local SCROLL_INTERVAL = 0.5     -- seconds between steps (e-ink is slow)
+-- KOReader's own across-pages selection triggers in the screen corners
+-- (1/8th of the width and height), with mirrored layouts handled inside
+-- KOReader; checking all four is enough to leave those points alone.
+local function inCorner(pos)
+    local sw, sh = Screen:getWidth(), Screen:getHeight()
+    return (pos.y < sh / 8 or pos.y > sh * 7 / 8)
+        and (pos.x < sw / 8 or pos.x > sw * 7 / 8)
+end
 
 -- Outline thickness and corner radius. The outline uses KOReader's own
 -- window-frame border, so it is exactly as thick as the frames of
@@ -70,9 +70,7 @@ function FingerTips:init()
     self.show_menu = G_reader_settings:nilOrTrue("fingertips_menu")
     self.border = BORDER
     self.radius = RADIUS
-    self.finger = nil -- screen point of the finger
     self.focus = nil  -- screen point the magnifier centres on (the selection end)
-    self.anchor = nil -- screen point of the selection end that stays put
     -- nil: nothing shown; "drag": selecting (magnifier + handles);
     -- "bar": action bar shown (handles); "handle": dragging a handle
     -- (magnifier + handles)
@@ -80,21 +78,14 @@ function FingerTips:init()
     self.layout = nil -- what to draw
     self.key = nil    -- fingerprint of the layout, to skip redundant refreshes
     self.bar = nil
-    self.scroll_dir = 0    -- -1 up, 1 down, 0 not auto-scrolling
-    self.scroll_active = false
-    self.scroll_timer = nil
     self.handle_dx = 0     -- sideways offset while a handle is dragged
+    self.handle_dy = 0     -- vertical offset: the edge stays off the finger
     self.ui.menu:registerToMainMenu(self)
 end
 
 function FingerTips:onReaderReady()
     self.ui.view:registerViewModule("fingertips", self)
     self:wrapHighlight()
-    -- The plugin scrolls at the edges itself; KOReader's corner scrolling
-    -- would fight it. When the plugin is off, KOReader's own behaviour stays.
-    if self.enabled and self.ui.highlight then
-        self.ui.highlight.allow_corner_scroll = false
-    end
 end
 
 function FingerTips:wrapHighlight()
@@ -102,24 +93,22 @@ function FingerTips:wrapHighlight()
     if not hl or hl._fingertips_wrapped then return end
     hl._fingertips_wrapped = true
     local plugin = self
+    local saved_phase = nil
 
     -- Wrapping the instance (not the class) keeps this local to the open
     -- book, and the touch zones call hl:onHold() etc., so they reach us.
     local orig_onHold = hl.onHold
     hl.onHold = function(this, arg, ges, ...)
         local ret = orig_onHold(this, arg, ges, ...)
+        saved_phase = nil
         if plugin.enabled and ges and ges.pos and not ges.from_keyselection then
-            this.allow_corner_scroll = false -- FingerTips scrolls at the edges itself
-            plugin.finger = { x = ges.pos.x, y = ges.pos.y }
-            plugin.focus = plugin.finger
-            plugin.anchor = nil
-            plugin.scroll_anchor_xp = nil
+            plugin.focus = { x = ges.pos.x, y = ges.pos.y }
             plugin.handle_dx = 0
+            plugin.handle_dy = 0
             if this.hold_pos and this.selected_text then
                 -- Anchor the selection at the start of the long-pressed
                 -- word, as Android does, so dragging keeps the whole word.
                 plugin:anchorFromWord(this)
-                plugin.scroll_anchor_xp = this.selected_text_start_xpointer
                 plugin.phase = "drag"
             end
         end
@@ -139,14 +128,28 @@ function FingerTips:wrapHighlight()
                 or ges.from_keyselection then
             return orig_onHoldPan(this, arg, ges, ...)
         end
-        plugin.finger = { x = ges.pos.x, y = ges.pos.y }
-        plugin:updateAutoScroll(ges.pos)
+        if this.allow_corner_scroll and this.allow_hold_pan_corner_scroll
+                and inCorner(ges.pos) then
+            -- KOReader is about to scroll to the next/previous page and
+            -- leaves the selection boxes stale meanwhile: take our overlay
+            -- out of the way until the finger leaves the corner.
+            if plugin.phase then
+                saved_phase = saved_phase or plugin.phase
+                plugin.phase = nil
+                plugin:update()
+            end
+            return plugin._doPan({ ges = "hold_pan", pos = ges.pos })
+        end
+        if saved_phase then
+            plugin.phase = saved_phase
+            saved_phase = nil
+        end
         return plugin:panTo(ges.pos)
     end
 
     local orig_onHoldRelease = hl.onHoldRelease
     hl.onHoldRelease = function(this, ...)
-        plugin:stopAutoScroll()
+        saved_phase = nil
         -- Finger lifted: drop the magnifier before whatever comes next.
         if plugin.phase == "drag" or plugin.phase == "handle" then
             plugin.phase = nil
@@ -158,7 +161,7 @@ function FingerTips:wrapHighlight()
 
     local orig_clear = hl.clear
     hl.clear = function(this, ...)
-        plugin:stopAutoScroll()
+        saved_phase = nil
         local ret = orig_clear(this, ...)
         plugin:closeBar()
         plugin.phase = nil
@@ -244,7 +247,6 @@ function FingerTips:anchorFromWord(hl)
     local ay = math.floor(r.y + r.h / 2)
     local p = self.ui.view:screenToPageTransform(Geom:new{ x = ax, y = ay, w = 0, h = 0 })
     if p then hl.hold_pos = p end
-    self.anchor = { x = ax, y = ay }
 end
 
 -- Which edge of the word under the dragged point to snap to: the one away
@@ -269,9 +271,17 @@ end
 -- The point KOReader should get: the edge of the word at pos, in the
 -- direction away from the fixed end of the selection.
 function FingerTips:snapToWord(pos)
-    if not (self.ui.rolling and self.ui.document and self.ui.view and self.anchor) then
+    if not (self.ui.rolling and self.ui.document and self.ui.view) then
         return pos
     end
+    local hl = self.ui.highlight
+    -- KOReader selects across pages by dragging into a corner; that needs
+    -- the finger's real point, not a word edge, or it can't detect it.
+    if hl and hl.allow_corner_scroll and inCorner(pos) then
+        return pos
+    end
+    local anchor = hl and hl.hold_pos
+    if not anchor then return pos end
     local page_pos = self.ui.view:screenToPageTransform(
         Geom:new{ x = pos.x, y = pos.y, w = 0, h = 0 })
     if not page_pos then return pos end
@@ -280,7 +290,7 @@ function FingerTips:snapToWord(pos)
     if not (ok and word and word.sbox) then return pos end
     local box = self.ui.view:pageToScreenTransform(page_pos.page, word.sbox)
     if not (box and box.w > 0 and box.h > 0) then return pos end
-    local x, y = snapEdge(box, self.anchor)
+    local x, y = snapEdge(box, anchor)
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     x = math.max(0, math.min(sw - 1, x))
     y = math.max(0, math.min(sh - 1, y))
@@ -291,92 +301,10 @@ end
 function FingerTips:panTo(pos)
     local snapped = self:snapToWord(pos)
     self.focus = { x = snapped.x, y = snapped.y }
-    if not self.finger then self.finger = { x = pos.x, y = pos.y } end
     local ret
     if self._doPan then ret = self._doPan({ ges = "hold_pan", pos = snapped }) end
     self:update()
     return ret
-end
-
----------------------------------------------------------------------------
--- Auto-scroll
----------------------------------------------------------------------------
-
-local function edgeDirection(pos)
-    local sh = Screen:getHeight()
-    local zone = math.max(Screen:scaleBySize(30), math.floor(sh * EDGE_ZONE))
-    if pos.y < zone then return -1 end
-    if pos.y > sh - zone then return 1 end
-    return 0
-end
-
-function FingerTips:updateAutoScroll(pos)
-    local dir = pos and edgeDirection(pos) or 0
-    if dir ~= 0 and self.ui.rolling and self.ui.document then
-        self.scroll_dir = dir
-        if not self.scroll_active then
-            self.scroll_active = true
-            if not self.scroll_timer then
-                self.scroll_timer = function() self:autoScrollTick() end
-            end
-            UIManager:scheduleIn(SCROLL_FIRST_DELAY, self.scroll_timer)
-        end
-    else
-        self:stopAutoScroll()
-    end
-end
-
-function FingerTips:stopAutoScroll()
-    self.scroll_active = false
-    self.scroll_dir = 0
-    if self.scroll_timer then UIManager:unschedule(self.scroll_timer) end
-end
-
--- One step, after KOReader's own corner-scroll code: in single-page mode it
--- switches to scroll mode, moves the page, and shifts the selection's fixed
--- end by the same amount so it stays on the same text.
-function FingerTips:scrollStep(dir)
-    local hl = self.ui.highlight
-    local doc = self.ui.document
-    local rolling = self.ui.rolling
-    local hl_xp = self.scroll_anchor_xp or (hl and hl.selected_text_start_xpointer)
-    if not (doc and rolling and hl_xp and hl.hold_pos) then return false end
-    if doc:getVisiblePageCount() ~= 1 then return false end
-    local orig_y = doc:getScreenPositionFromXPointer(hl_xp)
-    if not orig_y then return false end
-    if self.ui.view.view_mode ~= "scroll" then
-        local restore_xpointer = doc:getXPointer()
-        if not hl.restore_page_mode_func then
-            hl.restore_page_mode_func = function()
-                self.ui:handleEvent(Event:new("SetViewMode", "page"))
-                rolling:onGotoXPointer(restore_xpointer, hl_xp)
-            end
-        end
-        self.ui:handleEvent(Event:new("SetViewMode", "scroll"))
-    end
-    rolling:_gotoPos(doc:getCurrentPos() + dir * math.floor(Screen:getHeight() * SCROLL_STEP))
-    local new_y = doc:getScreenPositionFromXPointer(hl_xp)
-    if not new_y then return false end
-    local delta = new_y - orig_y
-    hl.hold_pos.y = hl.hold_pos.y + delta
-    if self.anchor then self.anchor.y = self.anchor.y + delta end
-    UIManager:setDirty(hl.dialog, "ui")
-    return true
-end
-
-function FingerTips:autoScrollTick()
-    if not self.scroll_active then return end
-    if not (self.phase == "drag" or self.phase == "handle") or self.scroll_dir == 0 then
-        self:stopAutoScroll()
-        return
-    end
-    if self:scrollStep(self.scroll_dir) and self.finger then
-        local x = self.finger.x + (self.phase == "handle" and (self.handle_dx or 0) or 0)
-        self:panTo(Geom:new{ x = x, y = self.finger.y, w = 0, h = 0 })
-    end
-    if self.scroll_active then
-        UIManager:scheduleIn(SCROLL_INTERVAL, self.scroll_timer)
-    end
 end
 
 -- Recompute what to show for the current phase and selection, and ask for a
@@ -391,7 +319,6 @@ function FingerTips:update()
                 border = self.border,
                 radius = self.radius,
                 focus = magnify and self.focus or nil,
-                finger = magnify and self.finger or nil,
             })
         end
     end
@@ -465,8 +392,10 @@ function FingerTips:barPosition(w, h)
         return math.floor((sw - w) / 2), math.floor((sh - h) / 2)
     end
     local hg = Panel.handleGeometry(lines)
-    -- Keep the bar clear of the handle on that side, then a little air.
-    local gap = hg.gap + hg.r + Screen:scaleBySize(6)
+    -- Both handles sit below their lines, so above the selection the bar
+    -- needs little air; below it, it has to clear the stop handle.
+    local gap_above = Screen:scaleBySize(8)
+    local gap_below = hg.gap + hg.r + Screen:scaleBySize(6)
     local top = lines[1].y
     local bottom = lines[#lines].y + lines[#lines].h
     local left, right = math.huge, -math.huge
@@ -475,10 +404,10 @@ function FingerTips:barPosition(w, h)
         right = math.max(right, l.x + l.w)
     end
     local y
-    if top - gap - h >= 0 then
-        y = top - gap - h
-    elseif bottom + gap + h <= sh then
-        y = bottom + gap
+    if top - gap_above - h >= 0 then
+        y = top - gap_above - h
+    elseif bottom + gap_below + h <= sh then
+        y = bottom + gap_below
     elseif top > sh - bottom then
         y = 0
     else
@@ -505,12 +434,15 @@ local function distanceToSegment(px, py, x1, y1, x2, y2)
     return math.sqrt((px - qx) ^ 2 + (py - qy) ^ 2)
 end
 
--- The handle under pos, if any: { which = "start"|"stop", dx }, where dx
--- leads from pos to the selection edge that handle marks.
+-- The handle under pos, if any: { which = "start"|"stop", dx, dy }, where
+-- (dx, dy) leads from pos to the end of the selection that handle marks.
+-- Keeping that offset while dragging is what keeps the finger off the text.
 function FingerTips:handleAt(pos)
     local layout = self.layout
     if not (layout and layout.handles and pos) then return nil end
     local hg = layout.handles
+    local lines = self:getLineBoxes()
+    if not lines then return nil end
     local reach = math.max(Screen:scaleBySize(30), hg.r * 2.5)
     local best, best_d
     for _, which in ipairs({ "start", "stop" }) do
@@ -524,12 +456,15 @@ function FingerTips:handleAt(pos)
     if not best then return nil end
     local hd = hg[best]
     local ex = best == "start" and hd.tip_x + 1 or hd.tip_x - 1
-    return { which = best, dx = ex - pos.x, touch_pos = pos }
+    local ey = best == "start"
+        and (lines[1].y + lines[1].h / 2)
+        or (lines[#lines].y + lines[#lines].h / 2)
+    return { which = best, dx = ex - pos.x, dy = ey - pos.y }
 end
 
 -- Dragging one handle means the other end stays put: make that end the
 -- point KOReader extends the selection from, as if the hold started there.
-function FingerTips:beginHandleDrag(which, touch_pos)
+function FingerTips:beginHandleDrag(which)
     local hl = self.ui.highlight
     local lines = self:getLineBoxes()
     if not lines then return end
@@ -548,35 +483,29 @@ function FingerTips:beginHandleDrag(which, touch_pos)
     local anchor = self.ui.view:screenToPageTransform(
         Geom:new{ x = math.floor(ax), y = math.floor(ay), w = 0, h = 0 })
     if anchor then hl.hold_pos = anchor end
-    self.anchor = { x = ax, y = ay }
-    -- Auto-scroll keeps the end that stays put on the same text: for the
-    -- stop handle that is the selection's start, for the start handle its end.
-    self.scroll_anchor_xp = nil
-    local sel = hl.selected_text
-    if sel then
-        local xp = which == "stop" and sel.pos0 or sel.pos1
-        if type(xp) == "string" then self.scroll_anchor_xp = xp end
-    end
-    -- The magnifier comes back on the end being dragged, under the finger.
+    -- The magnifier comes back on the end being dragged, below it.
     self.focus = { x = fx, y = fy }
-    self.finger = touch_pos and { x = touch_pos.x, y = touch_pos.y } or { x = fx, y = fy }
     self.handle_dx = 0
+    self.handle_dy = 0
     self.phase = "handle"
     self:update()
 end
 
-function FingerTips:moveHandle(pos, dx)
+function FingerTips:moveHandle(pos, dx, dy)
     if not pos then return end
-    self.finger = { x = pos.x, y = pos.y }
     self.handle_dx = dx or 0
-    self:updateAutoScroll(pos)
-    -- Sideways, the handle keeps its offset from the finger (Android does
-    -- the same); up and down it follows the finger exactly.
-    self:panTo(Geom:new{ x = pos.x + self.handle_dx, y = pos.y, w = 0, h = 0 })
+    self.handle_dy = dy or 0
+    -- The handle keeps the offset it was grabbed with, like Android: the
+    -- selection edge stays at the teardrop, off the finger, so the finger
+    -- doesn't cover the text being selected.
+    self:panTo(Geom:new{
+        x = pos.x + self.handle_dx,
+        y = pos.y + self.handle_dy,
+        w = 0, h = 0,
+    })
 end
 
 function FingerTips:endHandleDrag()
-    self:stopAutoScroll()
     -- KOReader's long-hold timer is restarted by every selection change;
     -- stop it, as a normal release would.
     local hl = self.ui.highlight
@@ -608,22 +537,10 @@ function FingerTips:addToMainMenu(menu_items)
                 callback = function()
                     self.enabled = not self.enabled
                     G_reader_settings:saveSetting("fingertips_enabled", self.enabled)
-                    local hl = self.ui.highlight
                     if not self.enabled then
-                        self:stopAutoScroll()
                         self:closeBar()
                         self.phase = nil
                         self:update()
-                        if hl then
-                            -- Hand corner scrolling back to KOReader.
-                            if hl.restore_page_mode_func then
-                                hl.restore_page_mode_func()
-                                hl.restore_page_mode_func = nil
-                            end
-                            hl.allow_corner_scroll = G_reader_settings:nilOrTrue("highlight_corner_scroll")
-                        end
-                    elseif hl then
-                        hl.allow_corner_scroll = false
                     end
                 end,
                 separator = true,

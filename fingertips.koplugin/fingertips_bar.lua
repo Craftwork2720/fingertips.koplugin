@@ -197,12 +197,12 @@ function Bar:startDrag(grab)
     self.dragging = grab
     self.visible = false
     self:refresh(self.bar_rect)
-    self.plugin:beginHandleDrag(grab.which, grab.touch_pos)
+    self.plugin:beginHandleDrag(grab.which)
 end
 
 function Bar:moveDrag(pos)
     local g = self.dragging
-    self.plugin:moveHandle(pos, g.dx)
+    self.plugin:moveHandle(pos, g.dx, g.dy)
 end
 
 function Bar:endDrag()

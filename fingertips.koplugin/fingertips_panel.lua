@@ -2,9 +2,11 @@
 FingerTips: geometry and drawing of the magnifier and the selection handles.
 
 While you drag, the magnifier shows a zoomed copy of the page around the end
-of the selection, just above your finger, so the words under your fingertip
-stay readable. The handles are Android-style teardrops at both ends of the
-selection: the start one above the first line, the stop one below the last.
+of the selection, near it, so the words under your fingertip stay
+readable. It is placed from that end, not from the finger, so it moves only
+when the selection does — cheaper on e-ink. The handles are teardrops below
+their lines at both ends of the selection (the start one below the first
+line, the stop one below the last), so the finger grabs them from below.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -18,7 +20,8 @@ local Screen = Device.screen
 local Panel = {}
 
 -- The magnifier enlarges the page by ZOOM, and shows about MAG_LINES line
--- heights of it; MAG_ASPECT is the source's width / height.
+-- heights of it; MAG_ASPECT is the source's width / height. A smaller ZOOM
+-- is cheaper to repaint on e-ink.
 local ZOOM = 2
 local MAG_LINES = 2.2
 local MAG_ASPECT = 2.6
@@ -124,16 +127,17 @@ local function averageLineHeight(lines)
 end
 Panel.averageLineHeight = averageLineHeight
 
--- The two handles: a round knob with a tapered tail reaching the selection
--- edge (the start one above the first line, the stop one below the last).
+-- The two handles are both "lower" handles, like Android's stop handle: a
+-- round knob below the line with a tapered tail reaching its bottom edge.
+-- The start one sits below the first line, the stop one below the last.
 function Panel.handleGeometry(lines)
     local first, last = lines[1], lines[#lines]
     local line_h = averageLineHeight(lines)
     local r = math.max(3, math.floor(line_h * 0.3 + 0.5))
     local gap = r * 1.6
     local start = {
-        tip_x = first.x, tip_y = first.y,
-        knob_x = first.x, knob_y = first.y - gap,
+        tip_x = first.x, tip_y = first.y + first.h,
+        knob_x = first.x, knob_y = first.y + first.h + gap,
     }
     local stop = {
         tip_x = last.x + last.w, tip_y = last.y + last.h,
@@ -197,11 +201,11 @@ end
 
 --[[
 Works out the magnifier's rectangle and the source area it copies.
-focus: the screen point at the end of the selection (its line is centred in
-the magnifier); finger: the screen point of the finger, which the bubble
-sits above and whose column is centred.
+focus: the screen point at the end of the selection; the bubble sits near
+it and shows the text around it. It moves only when the selection changes
+(word by word), so e-ink doesn't have to chase the finger.
 ]]
-function Panel.computeLoupe(focus, finger, line_h, border, radius)
+function Panel.computeLoupe(focus, line_h, border, radius)
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
     local margin = Screen:scaleBySize(6)
 
@@ -215,14 +219,13 @@ function Panel.computeLoupe(focus, finger, line_h, border, radius)
     local src_h = math.max(1, math.floor(bh / ZOOM + 0.5))
     bw, bh = src_w * ZOOM, src_h * ZOOM
 
-    -- Above the finger; below it when there's no room above.
-    finger = finger or focus
+    -- Above the selection's end; below it when there's no room above.
     local gap = math.max(Screen:scaleBySize(10), math.floor(line_h * 0.9 + 0.5))
-    local bx = math.floor(finger.x - bw / 2 + 0.5)
+    local bx = math.floor(focus.x - bw / 2 + 0.5)
     bx = math.max(margin, math.min(screen_w - margin - bw, bx))
-    local by = math.floor(finger.y - gap - bh + 0.5)
+    local by = math.floor(focus.y - gap - bh + 0.5)
     if by < margin then
-        local below = math.floor(finger.y + gap + 0.5)
+        local below = math.floor(focus.y + gap + 0.5)
         if below + bh <= screen_h - margin then
             by = below
         else
@@ -230,9 +233,8 @@ function Panel.computeLoupe(focus, finger, line_h, border, radius)
         end
     end
 
-    -- The text under the finger: the finger's column, the selection end's
-    -- line, kept on screen.
-    local sx = math.floor(finger.x - src_w / 2 + 0.5)
+    -- The text around the selection's end, kept on screen.
+    local sx = math.floor(focus.x - src_w / 2 + 0.5)
     sx = math.max(0, math.min(screen_w - src_w, sx))
     local sy = math.floor(focus.y - src_h / 2 + 0.5)
     sy = math.max(0, math.min(screen_h - src_h, sy))
@@ -255,9 +257,9 @@ end
 
 --[[
 Works out what to draw. lines: screen boxes of the selected lines, top to
-bottom. opts: border and radius (pixels, already screen-scaled), focus and
-finger (screen points; the magnifier is left out without them). All the
-selected lines keep their handles.
+bottom. opts: border and radius (pixels, already screen-scaled) and focus
+(screen point of the selection's end; the magnifier is left out without it).
+All the selected lines keep their handles.
 Returns nil when there is nothing to draw.
 ]]
 function Panel.computeLayout(lines, opts)
@@ -272,8 +274,8 @@ function Panel.computeLayout(lines, opts)
         s.tip_x, s.tip_y, s.knob_x, s.knob_y,
         e.tip_x, e.tip_y, e.knob_x, e.knob_y, layout.handles.r))
 
-    if opts.focus and opts.finger then
-        local loupe = Panel.computeLoupe(opts.focus, opts.finger, line_h, opts.border, opts.radius)
+    if opts.focus then
+        local loupe = Panel.computeLoupe(opts.focus, line_h, opts.border, opts.radius)
         if loupe then
             layout.loupe = loupe
             region = region:combine(loupe.region)
