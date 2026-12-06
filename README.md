@@ -50,7 +50,7 @@ Long-press a word and, without lifting, drag.
 
 ### Settings
 
-Top menu → Tools tab (wrench icon) → FingerTips. These are reachable any time, whether you're reading or on the home screen:
+Top menu → Tools tab (wrench icon) → FingerTips (just below Profiles). These are reachable any time, whether you're reading or on the home screen:
 
 - **FingerTips on**: the main on/off switch. When it's off, selecting text works exactly as it does without the plugin.
 - **Use FingerTips menu**: keep this on to use FingerTips' compact menu above the selection. Turn it off if you'd rather keep the highlight menu you already use: KOReader's own, or another plugin's. FingerTips still works for selecting text, but when you lift your finger your usual menu appears.

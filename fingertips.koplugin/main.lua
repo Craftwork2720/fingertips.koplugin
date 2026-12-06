@@ -43,6 +43,31 @@ local Panel = require("fingertips_panel")
 
 local Screen = Device.screen
 
+-- The plugin item is added to Tools with sorting_hint, which would put it
+-- after "More tools". Add its id to the Tools order right after "profiles"
+-- so it sits under Profiles instead. The order modules are plain tables;
+-- the menu sorter reads the same cached ones.
+local function placeMenuAfterProfiles()
+    for _, mod in ipairs({ "ui/elements/reader_menu_order", "ui/elements/filemanager_menu_order" }) do
+        local ok, order = pcall(require, mod)
+        local tools = ok and type(order) == "table" and order.tools
+        if type(tools) == "table" then
+            local present = false
+            for _, id in ipairs(tools) do
+                if id == "fingertips" then present = true; break end
+            end
+            if not present then
+                for i, id in ipairs(tools) do
+                    if id == "profiles" then
+                        table.insert(tools, i + 1, "fingertips")
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- KOReader's own across-pages selection triggers in the screen corners
 -- (1/8th of the width and height), with mirrored layouts handled inside
 -- KOReader; checking all four is enough to leave those points alone.
@@ -87,6 +112,7 @@ function FingerTips:init()
     self.bar = nil
     self.handle_dx = 0     -- sideways offset while a handle is dragged
     self.handle_dy = 0     -- vertical offset: the edge stays off the finger
+    placeMenuAfterProfiles()
     self.ui.menu:registerToMainMenu(self)
 end
 
