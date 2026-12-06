@@ -47,7 +47,7 @@ Four modules plus the entry point, all under [fingertips.koplugin/](fingertips.k
 - An `InputContainer` shown as a **full-screen transparent layer** so it also sees touches outside the bar. Touches inside the bar return `false` (let buttons handle them); touches outside are routed: tap → close selection, long-press → start a new selection there, pan on a handle → `beginHandleDrag`/`moveHandle`/`endHandleDrag` on the plugin, with the bar hidden and the magnifier restored meanwhile. `moveHandle` gets the raw touch point plus the grab's `dx, dy` from `handleAt`, so the selection edge keeps the offset it was grabbed with (Android-style) instead of sitting under the finger.
 - Splits actions into sets (`Actions.perSet`); every non-final set ends with `More`, which wraps around. Sets are rebuilt on handle drag end because which conditional actions apply may have changed.
 - Sets `hl.highlight_dialog = bar` so KOReader's own highlight actions close this bar when they finish; `onBarClosed` restores state.
-- All sets are built once to measure the widest, so the bar doesn't jump when switching sets.
+- All sets are built once to measure the widest, so the bar doesn't jump when switching sets. The frame has a small scaled padding: the buttons' own white backgrounds are square, and without the inset they paint over the rounded border's inner corners.
 
 ### [fingertips_actions.lua](fingertips.koplugin/fingertips_actions.lua) — action list
 

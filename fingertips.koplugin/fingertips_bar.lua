@@ -138,7 +138,10 @@ end
 function Bar:build()
     local border = math.max(1, self.border)
     local margin = Screen:scaleBySize(6)
-    local max_w = Screen:getWidth() - 2 * margin - 2 * border
+    -- Inset the buttons so their square white backgrounds can't paint over
+    -- the rounded border's inner corners (white on white, so it's invisible).
+    local pad = Screen:scaleBySize(3)
+    local max_w = Screen:getWidth() - 2 * margin - 2 * border - 2 * pad
     if not self.table_w then
         local w = 0
         for _, set in ipairs(self.sets) do
@@ -152,7 +155,7 @@ function Bar:build()
     self.frame = FrameContainer:new{
         bordersize = border,
         radius = self.radius,
-        padding = 0,
+        padding = pad,
         margin = 0,
         background = Blitbuffer.COLOR_WHITE,
         self:makeTable(self:tableRows(self.sets[self.set_index]), self.table_w, false),
