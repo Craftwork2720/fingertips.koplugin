@@ -347,7 +347,7 @@ local function blackPixel(bbtype, bpp)
     return bytes
 end
 
-local function paintLoupe(bb, x, y, loupe)
+local function buildLoupe(bb, x, y, loupe)
     local t0 = os.clock()
     local reg = loupe.region
     local w, h = reg.w, reg.h
@@ -355,7 +355,7 @@ local function paintLoupe(bb, x, y, loupe)
     if not bpp then
         -- Unknown format: leave the page as it is rather than copy garbage.
         logger.warn("FingerTips: unsupported pixel format", bb:getType())
-        return
+        return nil
     end
     local bbtype = bb:getType()
 
@@ -368,7 +368,7 @@ local function paintLoupe(bb, x, y, loupe)
         if source then source:free() end
         if scaled then scaled:free() end
         if canvas then canvas:free() end
-        return
+        return nil
     end
     source:fill(Blitbuffer.COLOR_WHITE)
     source:blitFrom(bb, 0, 0, x + loupe.sx, y + loupe.sy, loupe.sw, loupe.sh)
@@ -435,21 +435,28 @@ local function paintLoupe(bb, x, y, loupe)
             end
         end
     end
-    bb:blitFrom(canvas, x + reg.x, y + reg.y, 0, 0, w, h)
     source:free()
     scaled:free()
-    canvas:free()
-    logger.dbg(string.format("FingerTips: painted magnifier %dx%d in %.1f ms",
+    logger.dbg(string.format("FingerTips: built magnifier %dx%d in %.1f ms",
         w, h, (os.clock() - t0) * 1000))
+    return canvas
 end
 
 -- Draws the layout onto bb (the screen-sized page buffer at x, y), after the
 -- page and its highlights are already there.
 function Panel.paint(bb, x, y, layout)
     x, y = x or 0, y or 0
-    -- The magnifier first, so it copies the page, not this frame's handles.
-    if layout.loupe then paintLoupe(bb, x, y, layout.loupe) end
+    -- Build the magnifier from the page before the handles are drawn, so
+    -- its copy doesn't include them; then draw the handles and put the
+    -- magnifier on top, where a floating UI element belongs.
+    local canvas
+    if layout.loupe then canvas = buildLoupe(bb, x, y, layout.loupe) end
     if layout.handles then drawHandles(bb, layout.handles, x, y) end
+    if canvas then
+        local reg = layout.loupe.region
+        bb:blitFrom(canvas, x + reg.x, y + reg.y, 0, 0, reg.w, reg.h)
+        canvas:free()
+    end
 end
 
 return Panel
