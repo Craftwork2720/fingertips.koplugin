@@ -170,9 +170,11 @@ local function drawHandle(bb, hd, dx, dy)
     bb:paintCircle(cx, cy, r, Blitbuffer.COLOR_BLACK)
 end
 
-local function drawHandles(bb, hg, dx, dy)
-    for _, hd in ipairs({ hg.start, hg.stop }) do
-        drawHandle(bb, hd, dx, dy)
+local function drawHandles(bb, hg, dx, dy, hide)
+    for _, which in ipairs({ "start", "stop" }) do
+        if which ~= hide then
+            drawHandle(bb, hg[which], dx, dy)
+        end
     end
 end
 
@@ -249,9 +251,10 @@ end
 
 --[[
 Works out what to draw. lines: screen boxes of the selected lines, top to
-bottom. opts: border and radius (pixels, already screen-scaled) and focus
-(screen point of the selection's end; the magnifier is left out without it).
-All the selected lines keep their handles.
+bottom. opts: border and radius (pixels, already screen-scaled), focus
+(screen point of the selection's end; the magnifier is left out without it),
+no_handles (the first selection drag draws none) and hide_handle ("start" or
+"stop": the one being dragged).
 Returns nil when there is nothing to draw.
 ]]
 function Panel.computeLayout(lines, opts)
@@ -259,22 +262,28 @@ function Panel.computeLayout(lines, opts)
     local layout = { parts = {} }
     local line_h = averageLineHeight(lines)
 
-    layout.handles = Panel.handleGeometry(lines)
-    local region = layout.handles.region
-    local s, e = layout.handles.start, layout.handles.stop
-    table.insert(layout.parts, string.format("h%.1f,%.1f,%.1f,%.1f;%.1f,%.1f,%.1f,%.1f;%d",
-        s.corner_x, s.corner_y, s.center_x, s.center_y,
-        e.corner_x, e.corner_y, e.center_x, e.center_y, layout.handles.r))
+    local region
+    if not opts.no_handles then
+        layout.handles = Panel.handleGeometry(lines)
+        layout.hide_handle = opts.hide_handle
+        region = layout.handles.region
+        local s, e = layout.handles.start, layout.handles.stop
+        table.insert(layout.parts, string.format("h%.1f,%.1f,%.1f,%.1f;%.1f,%.1f,%.1f,%.1f;%d",
+            s.corner_x, s.corner_y, s.center_x, s.center_y,
+            e.corner_x, e.corner_y, e.center_x, e.center_y, layout.handles.r))
+        table.insert(layout.parts, opts.hide_handle or "-")
+    end
 
     if opts.focus then
         local loupe = Panel.computeLoupe(opts.focus, line_h, opts.border, opts.radius)
         if loupe then
             layout.loupe = loupe
-            region = region:combine(loupe.region)
+            region = region and region:combine(loupe.region) or loupe.region
             table.insert(layout.parts, loupe.key)
         end
     end
 
+    if not region then return nil end
     layout.region = region:intersect(Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h })
     layout.key = table.concat(layout.parts, ";")
     return layout
@@ -443,7 +452,9 @@ function Panel.paint(bb, x, y, layout)
     -- magnifier on top, where a floating UI element belongs.
     local canvas
     if layout.loupe then canvas = buildLoupe(bb, x, y, layout.loupe) end
-    if layout.handles then drawHandles(bb, layout.handles, x, y) end
+    if layout.handles then
+        drawHandles(bb, layout.handles, x, y, layout.hide_handle)
+    end
     if canvas then
         local reg = layout.loupe.region
         bb:blitFrom(canvas, x + reg.x, y + reg.y, 0, 0, reg.w, reg.h)

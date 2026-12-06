@@ -9,8 +9,8 @@ are selecting. FingerTips:
     fingertip stay readable (a live zoom is unreadable on e-ink);
   * selects whole words, snapping the end to word boundaries as you drag,
     and lets either end cross the other;
-  * shows Android-style handles at both ends of the selection from the
-    moment you start;
+  * shows Android-style handles at both ends once you lift your finger;
+    while you drag one, it steps aside;
   * when you lift your finger, replaces KOReader's highlight popup with a
     compact action bar above the selection, built from that same popup's
     buttons, in the order you choose, a set at a time (More shows the next
@@ -312,7 +312,8 @@ function FingerTips:snapToWord(pos)
 end
 
 -- The magnifier is only shown once the selection has been still for a
--- moment: while it moves it would be a blur of e-ink refreshes.
+-- moment: while it moves it would be a blur of e-ink refreshes, and a live
+-- zoom is unreadable. The handles stay visible throughout.
 function FingerTips:showLoupeNow()
     self.loupe_visible = true
     if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
@@ -363,10 +364,28 @@ function FingerTips:update()
         local lines = self:getLineBoxes()
         if lines then
             local magnify = self.phase == "drag" or self.phase == "handle"
+            -- The handles only show once a selection exists (phase "bar").
+            -- While the first selection is dragged there are none; while a
+            -- handle is dragged, just the one at the moving end hides and
+            -- the fixed end's stays. On release both come back at once.
+            local hide_handle
+            if self.phase == "handle" and self.focus then
+                if #lines == 1 then
+                    local start_x = lines[1].x
+                    local stop_x = lines[1].x + lines[1].w
+                    hide_handle = math.abs(self.focus.x - start_x)
+                        <= math.abs(self.focus.x - stop_x) and "start" or "stop"
+                else
+                    local mid = (lines[1].y + lines[#lines].y + lines[#lines].h) / 2
+                    hide_handle = self.focus.y >= mid and "stop" or "start"
+                end
+            end
             layout = Panel.computeLayout(lines, {
                 border = self.border,
                 radius = self.radius,
                 focus = magnify and self.loupe_visible and self.focus or nil,
+                no_handles = self.phase == "drag",
+                hide_handle = hide_handle,
             })
         end
     end
