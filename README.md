@@ -2,17 +2,17 @@
 
 A KOReader plugin that makes selecting text work more like it does on a phone. When you long-press and drag to highlight, your fingertip normally covers the words you're selecting. You can't even tell if you've selected the right words. And then when you let go, a pop-up with action options covers up your selection again. FingerTips solves both those problems.
 
-- While you drag along a line, a **copy of that line floats just above your finger**, so you can see where the selection ends.
-- **Handles** at both ends let you adjust the selection after you lift your finger.
-- The selection **sticks to its line** while you slide sideways, so a small wobble doesn't jump to the line above or below.
-- Sliding down a page, the end of the selection **stays just above your finger**, so your finger never covers it.
+- While you drag, a **magnifier floats above your finger**, zoomed in on the selection's end, so you can see the words your fingertip covers.
+- The selection **snaps to whole words**, like Android's, and either end can be dragged past the other.
+- **Android-style handles** at both ends let you adjust the selection after you lift your finger.
+- Dragging the end to the **top or bottom edge scrolls the page**, so you can keep selecting.
 - KOReader's highlight popup is replaced by a **compact menu** that sits above the selection instead of on top of it, with the actions you choose — or you can turn that off and keep the highlight menu you already use.
 
 | Without FingerTips | With FingerTips |
 |:---:|:---:|
-| ![Without FingerTips: a finger drags across a passage and hides the words being selected, then KOReader's popup appears on top of the highlight](images/without_fingertips.gif) | ![With FingerTips: the same passage, with a copy of the line showing above the finger while it drags, and a compact popup above the highlight after lifting](images/with_fingertips.gif) |
+| ![Without FingerTips: a finger drags across a passage and hides the words being selected, then KOReader's popup appears on top of the highlight](images/without_fingertips.gif) | ![With FingerTips: the same passage, with the selection aid floating above the finger while it drags, and a compact popup above the highlight after lifting](images/with_fingertips.gif) |
 
-Without FingerTips, your finger hides what you're selecting, and then the popup covers your highlight. With FingerTips, you can see what you're selecting as you drag, and the popup stays clear of it.
+Without FingerTips, your finger hides what you're selecting, and then the popup covers your highlight. With FingerTips, a magnifier shows what's under your finger, and the popup stays clear of the selection.
 
 ## Tested on
 
@@ -35,18 +35,17 @@ To uninstall, delete the folder.
 
 Long-press a word and, without lifting, drag.
 
-- **Along a line:** a copy of the line appears above your finger, grows a word at a time as you drag, and shows a little of the surrounding text in light grey. It goes away once your drag reaches another line.
-- **Down the page:** a line is added to the selection once your finger is a little past it, so your finger stays below the selection and still doesn't cover it up. If you go too far, drag back up: lines come off again as your finger rises.
-- **Up the page:** drag above the line you started on to extend the selection backwards.
-- **Onto the next page:** in the bottom-right corner, KOReader's own selecting across pages still works.
-
-A long-press on a single word without dragging still opens the dictionary, as usual.
+- A **magnifier** appears above your finger, showing that part of the page zoomed in, so you can see the words under your fingertip.
+- The selection **covers whole words** as you drag; moving to another line extends it to the end of the word under your finger.
+- Drag **backwards** (up or to the left) to extend the selection the other way. Either end can be dragged past the other.
+- Drag to the **top or bottom edge** and hold: the page scrolls, so you can keep selecting past the end of the screen.
+- A long-press on a single word without dragging still opens the dictionary, as usual.
 
 ### After you lift your finger
 
+- **Android-style handles** (teardrops) mark both ends of the selection. **Drag either handle** to adjust the selection: the popup goes away while you adjust, and comes back when you let go.
 - A **compact menu** appears above the selection, or below it when there's no room. It has the same buttons as KOReader's own highlight popup, including buttons that other plugins add. (You can turn this off under **Use FingerTips menu** and keep your usual menu.)
 - It shows a few actions at a time. **More** shows the next set, and wraps around to the first set.
-- **Drag either handle** to adjust the selection. The popup goes away while you adjust.
 - **Tap elsewhere** to close the popup and drop the selection, as usual. **Long-press elsewhere** to start a new selection.
 
 ### Settings

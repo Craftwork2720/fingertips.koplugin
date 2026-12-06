@@ -1,10 +1,10 @@
 --[[
-FingerTips: geometry and drawing of the lifted panel and the selection handles.
+FingerTips: geometry and drawing of the magnifier and the selection handles.
 
-The panel is the page itself, shifted up by the lift and cut to a rounded
-box: the selected part of one line plus a margin of context (a little of the
-text around it). Inside, the selection keeps its shading and the context is
-drawn lighter.
+While you drag, the magnifier shows a zoomed copy of the page around the end
+of the selection, just above your finger, so the words under your fingertip
+stay readable. The handles are Android-style teardrops at both ends of the
+selection: the start one above the first line, the stop one below the last.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -17,11 +17,11 @@ local Screen = Device.screen
 
 local Panel = {}
 
--- Context around the selection, in line heights.
-Panel.CONTEXT_SIDE = 1.0   -- about three letters left and right
-Panel.CONTEXT_V = 0.5      -- half a line above and below
--- How dark the context stays: 1 = as on the page, 0 = invisible.
-local CONTEXT_INK = 0.33
+-- The magnifier enlarges the page by ZOOM, and shows about MAG_LINES line
+-- heights of it; MAG_ASPECT is the source's width / height.
+local ZOOM = 2
+local MAG_LINES = 2.2
+local MAG_ASPECT = 2.6
 
 local ARC_STEPS = 8 -- segments per rounded corner
 
@@ -117,8 +117,6 @@ local function fillPath(mask, w, h, ox, oy, pts, value)
     end
 end
 
--- Box blur of a w x h byte mask, in place (outside the mask counts as 0).
--- Two passes give a soft, roughly Gaussian edge.
 local function averageLineHeight(lines)
     local h = 0
     for i = 1, #lines do h = h + lines[i].h end
@@ -126,143 +124,69 @@ local function averageLineHeight(lines)
 end
 Panel.averageLineHeight = averageLineHeight
 
--- The two handles: a thin bar along the selection's edge plus a round knob,
--- above the start and below the end (as on phones).
+-- The two handles: a round knob with a tapered tail reaching the selection
+-- edge (the start one above the first line, the stop one below the last).
 function Panel.handleGeometry(lines)
     local first, last = lines[1], lines[#lines]
     local line_h = averageLineHeight(lines)
-    local bar_w = math.max(2, Screen:scaleBySize(2))
-    local r = math.max(3, math.floor(line_h * 0.2 + 0.5))
+    local r = math.max(3, math.floor(line_h * 0.3 + 0.5))
+    local gap = r * 1.6
     local start = {
-        x = first.x, top = first.y, bottom = first.y + first.h,
-        knob_x = first.x, knob_y = first.y - r,
+        tip_x = first.x, tip_y = first.y,
+        knob_x = first.x, knob_y = first.y - gap,
     }
     local stop = {
-        x = last.x + last.w, top = last.y, bottom = last.y + last.h,
-        knob_x = last.x + last.w, knob_y = last.y + last.h + r,
+        tip_x = last.x + last.w, tip_y = last.y + last.h,
+        knob_x = last.x + last.w, knob_y = last.y + last.h + gap,
     }
     local function rect(hd)
-        return Geom:new{
-            x = hd.x - r - 1, y = math.min(hd.top, hd.knob_y - r) - 1,
-            w = 2 * r + 2, h = math.max(hd.bottom, hd.knob_y + r) - math.min(hd.top, hd.knob_y - r) + 2,
-        }
+        local x0 = math.min(hd.tip_x, hd.knob_x - r)
+        local x1 = math.max(hd.tip_x, hd.knob_x + r)
+        local y0 = math.min(hd.tip_y, hd.knob_y - r)
+        local y1 = math.max(hd.tip_y, hd.knob_y + r)
+        return Geom:new{ x = x0 - 1, y = y0 - 1, w = x1 - x0 + 2, h = y1 - y0 + 2 }
     end
     return {
-        start = start, stop = stop, r = r, bar_w = bar_w,
+        start = start, stop = stop, r = r, gap = gap,
         region = rect(start):combine(rect(stop)),
     }
 end
 
--- Draws the handles into bb, with (dx, dy) added to their positions.
+-- Fills the tapered tail: a triangle from a base 2r wide at the knob centre
+-- to a point at the selection edge.
+local function paintTail(bb, cx, cy, tip_x, tip_y, r)
+    local len = math.abs(tip_y - cy)
+    if len < 1 then return end
+    local dir = tip_y > cy and 1 or -1
+    for i = 0, len - 1 do
+        local y = math.floor(cy + dir * i + 0.5)
+        local t = i / len
+        local half = r * (1 - t)
+        if half >= 0.5 then
+            local x = math.floor(cx - half + 0.5)
+            local w = math.max(1, math.floor(2 * half + 0.5))
+            bb:paintRect(x, y, w, 1, Blitbuffer.COLOR_BLACK)
+        end
+    end
+    -- A tiny point at the very edge, so the tail visibly meets the text.
+    bb:paintRect(math.floor(tip_x + 0.5), math.floor(tip_y + 0.5), 1, 1, Blitbuffer.COLOR_BLACK)
+end
+
 local function drawHandles(bb, hg, dx, dy)
     for _, hd in ipairs({ hg.start, hg.stop }) do
-        local x = math.floor(hd.x + dx - hg.bar_w / 2 + 0.5)
-        bb:paintRect(x, math.floor(hd.top + dy), hg.bar_w, math.floor(hd.bottom - hd.top), Blitbuffer.COLOR_BLACK)
-        bb:paintCircle(math.floor(hd.knob_x + dx + 0.5), math.floor(hd.knob_y + dy + 0.5), hg.r, Blitbuffer.COLOR_BLACK)
+        paintTail(bb, hd.knob_x + dx, hd.knob_y + dy, hd.tip_x + dx, hd.tip_y + dy, hg.r)
+        bb:paintCircle(math.floor(hd.knob_x + dx + 0.5), math.floor(hd.knob_y + dy + 0.5),
+            hg.r, Blitbuffer.COLOR_BLACK)
     end
 end
 
---[[
-Works out what to draw. lines: screen boxes of the selected lines, top to
-bottom. opts: lift (line heights), border and radius (pixels, already
-screen-scaled),
-with_handles, and panel_line: the line box
-the panel copies (no panel without one). All the selected lines stay dark in
-the copy.
-Returns nil when there is nothing to draw.
-]]
-function Panel.computeLayout(lines, opts)
-    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
-    local layout = { parts = {} }
-    local region
-
-    if opts.with_handles then
-        layout.handles = Panel.handleGeometry(lines)
-        region = layout.handles.region
-        local s, e = layout.handles.start, layout.handles.stop
-        table.insert(layout.parts, string.format("h%d,%d,%d,%d,%d,%d", s.x, s.top, s.bottom, e.x, e.top, e.bottom))
-    end
-
-    if opts.panel_line then
-        local panel = Panel.computePanel(opts.panel_line, opts, screen_w, screen_h, lines)
-        if panel then
-            layout.panel = panel
-            region = region and region:combine(panel.region) or panel.region
-            table.insert(layout.parts, panel.key)
-        end
-    end
-
-    if not region then return nil end
-    layout.region = region:intersect(Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h })
-    layout.key = table.concat(layout.parts, ";")
-    return layout
-end
-
--- line: the line box to copy; keep_lines: the selected lines (left dark).
-function Panel.computePanel(line, opts, screen_w, screen_h, keep_lines)
-    local border = math.max(1, opts.border)
-    local radius = opts.radius
-
-    local line_h = line.h
-    local lift = math.floor(line_h * opts.lift + 0.5)
-    local ctx_side = math.floor(line_h * Panel.CONTEXT_SIDE + 0.5)
-    local ctx_v = math.floor(line_h * Panel.CONTEXT_V + 0.5)
-
-    -- Above the line; or, at the top of the screen where there's no room,
-    -- below the whole selection with the same gap.
-    local dy = -lift
-    if line.y + dy - ctx_v - border < 0 then
-        local last = keep_lines[#keep_lines]
-        dy = (last.y + last.h - line.y) + (lift - line_h)
-    end
-    dy = math.floor(dy + 0.5)
-
-    -- The line plus context on all four sides, plus the outline.
-    local x0 = math.max(0, line.x - ctx_side - border)
-    local x1 = math.min(screen_w, line.x + line.w + ctx_side + border)
-    local y0 = math.max(0, line.y + dy - ctx_v - border)
-    local y1 = math.min(screen_h, line.y + line.h + dy + ctx_v + border)
-    local corners = { { x = x0, y = y0 }, { x = x1, y = y0 }, { x = x1, y = y1 }, { x = x0, y = y1 } }
-    local r = math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2)
-    local radii = { r, r, r, r }
-    local shapes = { {
-        outer = roundedPath(corners, radii, 0),
-        inner = roundedPath(corners, radii, border),
-        corners = corners,
-    } }
-    local bx0, by0, bx1, by1 = x0, y0, x1, y1
-
-    bx0, by0 = math.max(0, math.floor(bx0)), math.max(0, math.floor(by0))
-    bx1, by1 = math.min(screen_w, math.ceil(bx1)), math.min(screen_h, math.ceil(by1))
-    if bx1 <= bx0 or by1 <= by0 then return nil end
-
-    local parts = { "p" .. dy }
-    for i = 1, #shapes do
-        for _, c in ipairs(shapes[i].corners) do
-            parts[#parts + 1] = c.x .. "," .. c.y
-        end
-        parts[#parts + 1] = "|"
-    end
-    for i = 1, #keep_lines do
-        local l = keep_lines[i]
-        parts[#parts + 1] = string.format("%d,%d,%d,%d", l.x, l.y, l.w, l.h)
-    end
-
-    return {
-        dy = dy,
-        lines = keep_lines, -- the selected parts stay dark in the copy
-        shapes = shapes,
-        region = Geom:new{ x = bx0, y = by0, w = bx1 - bx0, h = by1 - by0 },
-        key = table.concat(parts, ";"),
-    }
-end
-
--- Pixel layouts we edit directly: bytes per pixel, colour channels. Grey
--- e-ink Kobos draw in 8-bit grey, colour ones (and the desktop) in RGB32.
--- Anything else is handled in 8-bit grey.
-local function pixelFormat(bbtype)
-    if bbtype == Blitbuffer.TYPE_BB8 then return 1, 1 end
-    if bbtype == Blitbuffer.TYPE_BBRGB32 then return 4, 3 end -- R, G, B, alpha
+-- Bytes per pixel, for the buffer formats we can copy directly. Grey e-ink
+-- Kobos draw in 8-bit grey, colour ones (and the desktop) in RGB; anything
+-- with a whole number of bytes per pixel works.
+local function pixelBytes(bb)
+    local bpp = bb:getBytesPerPixel()
+    if not bpp or bpp < 1 or bpp ~= math.floor(bpp) then return nil end
+    return bpp
 end
 
 local function newBuffer(w, h, bbtype)
@@ -271,129 +195,259 @@ local function newBuffer(w, h, bbtype)
     logger.warn("FingerTips: could not allocate a", w, "x", h, "buffer")
 end
 
-local LIGHTEN = ffi.new("uint8_t[256]")
-for v = 0, 255 do
-    LIGHTEN[v] = 255 - math.floor((255 - v) * CONTEXT_INK + 0.5)
+--[[
+Works out the magnifier's rectangle and the source area it copies.
+focus: the screen point at the end of the selection (its line is centred in
+the magnifier); finger: the screen point of the finger, which the bubble
+sits above and whose column is centred.
+]]
+function Panel.computeLoupe(focus, finger, line_h, border, radius)
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local margin = Screen:scaleBySize(6)
+
+    local bw = math.max(1, math.floor(line_h * MAG_LINES * ZOOM * MAG_ASPECT + 0.5))
+    local bh = math.max(1, math.floor(line_h * MAG_LINES * ZOOM + 0.5))
+    local fit = math.min(1, (screen_w - 2 * margin) / bw, (screen_h - 2 * margin) / bh)
+    if fit < 1 then
+        bw, bh = math.floor(bw * fit), math.floor(bh * fit)
+    end
+    local src_w = math.max(1, math.floor(bw / ZOOM + 0.5))
+    local src_h = math.max(1, math.floor(bh / ZOOM + 0.5))
+    bw, bh = src_w * ZOOM, src_h * ZOOM
+
+    -- Above the finger; below it when there's no room above.
+    finger = finger or focus
+    local gap = math.max(Screen:scaleBySize(10), math.floor(line_h * 0.9 + 0.5))
+    local bx = math.floor(finger.x - bw / 2 + 0.5)
+    bx = math.max(margin, math.min(screen_w - margin - bw, bx))
+    local by = math.floor(finger.y - gap - bh + 0.5)
+    if by < margin then
+        local below = math.floor(finger.y + gap + 0.5)
+        if below + bh <= screen_h - margin then
+            by = below
+        else
+            by = math.max(margin, math.min(screen_h - margin - bh, by))
+        end
+    end
+
+    -- The text under the finger: the finger's column, the selection end's
+    -- line, kept on screen.
+    local sx = math.floor(finger.x - src_w / 2 + 0.5)
+    sx = math.max(0, math.min(screen_w - src_w, sx))
+    local sy = math.floor(focus.y - src_h / 2 + 0.5)
+    sy = math.max(0, math.min(screen_h - src_h, sy))
+
+    local corners = {
+        { x = bx, y = by }, { x = bx + bw, y = by },
+        { x = bx + bw, y = by + bh }, { x = bx, y = by + bh },
+    }
+    local r = math.max(0, math.min(radius, bw / 2, bh / 2))
+    local radii = { r, r, r, r }
+    local border_px = math.max(1, border)
+    return {
+        region = Geom:new{ x = bx, y = by, w = bw, h = bh },
+        sx = sx, sy = sy, sw = src_w, sh = src_h,
+        outer = roundedPath(corners, radii, 0),
+        inner = roundedPath(corners, radii, border_px),
+        key = string.format("m%d,%d,%d,%d,%d,%d,%d,%d", bx, by, bw, bh, sx, sy, src_w, src_h),
+    }
+end
+
+--[[
+Works out what to draw. lines: screen boxes of the selected lines, top to
+bottom. opts: border and radius (pixels, already screen-scaled), focus and
+finger (screen points; the magnifier is left out without them). All the
+selected lines keep their handles.
+Returns nil when there is nothing to draw.
+]]
+function Panel.computeLayout(lines, opts)
+    local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    local layout = { parts = {} }
+    local line_h = averageLineHeight(lines)
+
+    layout.handles = Panel.handleGeometry(lines)
+    local region = layout.handles.region
+    local s, e = layout.handles.start, layout.handles.stop
+    table.insert(layout.parts, string.format("h%.1f,%.1f,%.1f,%.1f;%.1f,%.1f,%.1f,%.1f;%d",
+        s.tip_x, s.tip_y, s.knob_x, s.knob_y,
+        e.tip_x, e.tip_y, e.knob_x, e.knob_y, layout.handles.r))
+
+    if opts.focus and opts.finger then
+        local loupe = Panel.computeLoupe(opts.focus, opts.finger, line_h, opts.border, opts.radius)
+        if loupe then
+            layout.loupe = loupe
+            region = region:combine(loupe.region)
+            table.insert(layout.parts, loupe.key)
+        end
+    end
+
+    layout.region = region:intersect(Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h })
+    layout.key = table.concat(layout.parts, ";")
+    return layout
+end
+
+-- Nearest-neighbour copy of a source area of src into dst, scaled to fit.
+local function scaleInto(dst, src, sx0, sy0, sw, sh, dw, dh, bpp)
+    local sstride, dstride = tonumber(src.stride), tonumber(dst.stride)
+    if bpp == 4 then
+        local spx = ffi.cast("uint32_t*", src.data)
+        local dpx = ffi.cast("uint32_t*", dst.data)
+        sstride, dstride = sstride / 4, dstride / 4
+        for y = 0, dh - 1 do
+            local sy = sy0 + math.floor(y * sh / dh)
+            local so = sy * sstride
+            local doff = y * dstride
+            for x = 0, dw - 1 do
+                local sx = sx0 + math.floor(x * sw / dw)
+                dpx[doff + x] = spx[so + sx]
+            end
+        end
+    elseif bpp == 1 then
+        local spx = ffi.cast("uint8_t*", src.data)
+        local dpx = ffi.cast("uint8_t*", dst.data)
+        for y = 0, dh - 1 do
+            local sy = sy0 + math.floor(y * sh / dh)
+            local so = sy * sstride
+            local doff = y * dstride
+            for x = 0, dw - 1 do
+                local sx = sx0 + math.floor(x * sw / dw)
+                dpx[doff + x] = spx[so + sx]
+            end
+        end
+    else -- 2 or 3 bytes per pixel (RGB16, RGB24)
+        local spx = ffi.cast("uint8_t*", src.data)
+        local dpx = ffi.cast("uint8_t*", dst.data)
+        for y = 0, dh - 1 do
+            local sy = sy0 + math.floor(y * sh / dh)
+            local so = sy * sstride
+            local doff = y * dstride
+            for x = 0, dw - 1 do
+                local sx = sx0 + math.floor(x * sw / dw)
+                local si, di = so + sx * bpp, doff + x * bpp
+                for k = 0, bpp - 1 do
+                    dpx[di + k] = spx[si + k]
+                end
+            end
+        end
+    end
+end
+
+-- The bytes of one black pixel of this buffer's format, for the border.
+local function blackPixel(bbtype, bpp)
+    local bytes = {}
+    for k = 0, bpp - 1 do bytes[k] = 0 end
+    local one = newBuffer(1, 1, bbtype)
+    if not one then return bytes end
+    one:fill(Blitbuffer.COLOR_BLACK)
+    local ptr = ffi.cast("uint8_t*", one.data)
+    for k = 0, bpp - 1 do bytes[k] = ptr[k] end
+    one:free()
+    return bytes
+end
+
+local function paintLoupe(bb, x, y, loupe)
+    local t0 = os.clock()
+    local reg = loupe.region
+    local w, h = reg.w, reg.h
+    local bpp = pixelBytes(bb)
+    if not bpp then
+        -- Unknown format: leave the page as it is rather than copy garbage.
+        logger.warn("FingerTips: unsupported pixel format", bb:getType())
+        return
+    end
+    local bbtype = bb:getType()
+
+    -- Copy through unrotated buffers (blitFrom handles orientation), then
+    -- scale the source area: nearest-neighbour, enough for a magnifier.
+    local source = newBuffer(loupe.sw, loupe.sh, bbtype)
+    local scaled = newBuffer(w, h, bbtype)
+    local canvas = newBuffer(w, h, bbtype)
+    if not (source and scaled and canvas) then
+        if source then source:free() end
+        if scaled then scaled:free() end
+        if canvas then canvas:free() end
+        return
+    end
+    source:fill(Blitbuffer.COLOR_WHITE)
+    source:blitFrom(bb, 0, 0, x + loupe.sx, y + loupe.sy, loupe.sw, loupe.sh)
+    scaleInto(scaled, source, 0, 0, loupe.sw, loupe.sh, w, h, bpp)
+    canvas:blitFrom(bb, 0, 0, x + reg.x, y + reg.y, w, h)
+
+    local outer = ffi.new("uint8_t[?]", w * h)
+    local inner = ffi.new("uint8_t[?]", w * h)
+    fillPath(outer, w, h, reg.x, reg.y, loupe.outer)
+    fillPath(inner, w, h, reg.x, reg.y, loupe.inner)
+
+    local sstride, cstride = tonumber(scaled.stride), tonumber(canvas.stride)
+    if bpp == 4 then
+        local spx = ffi.cast("uint32_t*", scaled.data)
+        local cpx = ffi.cast("uint32_t*", canvas.data)
+        sstride, cstride = sstride / 4, cstride / 4
+        local black = 0xFF000000 -- opaque black
+        for row = 0, h - 1 do
+            local co = row * cstride
+            local so = row * sstride
+            local mo = row * w
+            for col = 0, w - 1 do
+                local m = mo + col
+                if inner[m] == 1 then
+                    cpx[co + col] = spx[so + col]
+                elseif outer[m] == 1 then
+                    cpx[co + col] = black
+                end
+            end
+        end
+    elseif bpp == 1 then
+        local spx = ffi.cast("uint8_t*", scaled.data)
+        local cpx = ffi.cast("uint8_t*", canvas.data)
+        for row = 0, h - 1 do
+            local co = row * cstride
+            local so = row * sstride
+            local mo = row * w
+            for col = 0, w - 1 do
+                local m = mo + col
+                if inner[m] == 1 then
+                    cpx[co + col] = spx[so + col]
+                elseif outer[m] == 1 then
+                    cpx[co + col] = 0
+                end
+            end
+        end
+    else
+        local spx = ffi.cast("uint8_t*", scaled.data)
+        local cpx = ffi.cast("uint8_t*", canvas.data)
+        local black = blackPixel(bbtype, bpp)
+        for row = 0, h - 1 do
+            local co = row * cstride
+            local so = row * sstride
+            local mo = row * w
+            for col = 0, w - 1 do
+                local m = mo + col
+                if inner[m] == 1 then
+                    local di, si = co + col * bpp, so + col * bpp
+                    for k = 0, bpp - 1 do cpx[di + k] = spx[si + k] end
+                elseif outer[m] == 1 then
+                    local di = co + col * bpp
+                    for k = 0, bpp - 1 do cpx[di + k] = black[k] end
+                end
+            end
+        end
+    end
+    bb:blitFrom(canvas, x + reg.x, y + reg.y, 0, 0, w, h)
+    source:free()
+    scaled:free()
+    canvas:free()
+    logger.dbg(string.format("FingerTips: painted magnifier %dx%d in %.1f ms",
+        w, h, (os.clock() - t0) * 1000))
 end
 
 -- Draws the layout onto bb (the screen-sized page buffer at x, y), after the
 -- page and its highlights are already there.
 function Panel.paint(bb, x, y, layout)
     x, y = x or 0, y or 0
-    local panel = layout.panel
-    if not panel then
-        if layout.handles then drawHandles(bb, layout.handles, x, y) end
-        return
-    end
-
-    local t0 = os.clock()
-    local reg = panel.region
-    local w, h = reg.w, reg.h
-    local bbtype = bb:getType()
-    local bpp, nch = pixelFormat(bbtype)
-    if not bpp then
-        bbtype = Blitbuffer.TYPE_BB8
-        bpp, nch = pixelFormat(bbtype)
-    end
-    local content = newBuffer(w, h, bbtype)
-    local canvas = newBuffer(w, h, bbtype)
-    if not (content and canvas) then
-        if content then content:free() end
-        if canvas then canvas:free() end
-        if layout.handles then drawHandles(bb, layout.handles, x, y) end
-        return
-    end
-
-    -- 1. The panel's contents: the page shifted by the lift, taken before
-    --    anything else is drawn on top of it.
-    content:fill(Blitbuffer.COLOR_WHITE)
-    local sx0, sy0 = reg.x, reg.y - panel.dy -- where the contents come from
-    local cx0, cy0 = math.max(0, sx0), math.max(0, sy0)
-    local cx1 = math.min(bb:getWidth() - x, sx0 + w)
-    local cy1 = math.min(bb:getHeight() - y, sy0 + h)
-    if cx1 > cx0 and cy1 > cy0 then
-        content:blitFrom(bb, cx0 - sx0, cy0 - sy0, x + cx0, y + cy0, cx1 - cx0, cy1 - cy0)
-    end
-
-    -- 2. Lighten the context: everything but the selected lines.
-    local keep = ffi.new("uint8_t[?]", w * h)
-    for _, l in ipairs(panel.lines) do
-        local kx0 = math.max(0, math.floor(l.x - reg.x))
-        local kx1 = math.min(w, math.ceil(l.x + l.w - reg.x))
-        local ky0 = math.max(0, math.floor(l.y + panel.dy - reg.y))
-        local ky1 = math.min(h, math.ceil(l.y + l.h + panel.dy - reg.y))
-        for row = ky0, ky1 - 1 do
-            local base = row * w
-            for col = kx0, kx1 - 1 do keep[base + col] = 1 end
-        end
-    end
-    do
-        local px = ffi.cast("uint8_t*", content.data)
-        local stride = tonumber(content.stride)
-        for row = 0, h - 1 do
-            local m, base = row * w, row * stride
-            for col = 0, w - 1 do
-                if keep[m + col] == 0 then
-                    local o = base + col * bpp
-                    for k = 0, nch - 1 do px[o + k] = LIGHTEN[px[o + k]] end
-                end
-            end
-        end
-    end
-
-    -- 3. The handles, in the copy too.
-    if layout.handles then
-        drawHandles(content, layout.handles, -reg.x, panel.dy - reg.y)
-    end
-
-    -- 4. What's on the page where the panel goes (kept outside the outline),
-    --    with the page's own handles on it.
+    -- The magnifier first, so it copies the page, not this frame's handles.
+    if layout.loupe then paintLoupe(bb, x, y, layout.loupe) end
     if layout.handles then drawHandles(bb, layout.handles, x, y) end
-    canvas:blitFrom(bb, 0, 0, x + reg.x, y + reg.y, w, h)
-
-    -- 5. Which pixels are outline and which are inside it.
-    local outer = ffi.new("uint8_t[?]", w * h)
-    local inner = ffi.new("uint8_t[?]", w * h)
-    for _, shape in ipairs(panel.shapes) do
-        fillPath(outer, w, h, reg.x, reg.y, shape.outer)
-        fillPath(inner, w, h, reg.x, reg.y, shape.inner)
-    end
-
-    -- 6. Combine: inside -> contents, outline band -> black, else page.
-    local cstride, tstride = tonumber(canvas.stride), tonumber(content.stride)
-    if bpp == 4 then
-        local cpx = ffi.cast("uint32_t*", canvas.data)
-        local tpx = ffi.cast("uint32_t*", content.data)
-        local black = 0xFF000000 -- opaque black: alpha 0xFF, RGB 0
-        cstride, tstride = cstride / 4, tstride / 4
-        for row = 0, h - 1 do
-            local m, c, t = row * w, row * cstride, row * tstride
-            for col = 0, w - 1 do
-                if inner[m + col] == 1 then
-                    cpx[c + col] = tpx[t + col]
-                elseif outer[m + col] == 1 then
-                    cpx[c + col] = black
-                end
-            end
-        end
-    else
-        local cpx = ffi.cast("uint8_t*", canvas.data)
-        local tpx = ffi.cast("uint8_t*", content.data)
-        for row = 0, h - 1 do
-            local m, c, t = row * w, row * cstride, row * tstride
-            for col = 0, w - 1 do
-                if inner[m + col] == 1 then
-                    cpx[c + col] = tpx[t + col]
-                elseif outer[m + col] == 1 then
-                    cpx[c + col] = 0
-                end
-            end
-        end
-    end
-    bb:blitFrom(canvas, x + reg.x, y + reg.y, 0, 0, w, h)
-    content:free()
-    canvas:free()
-    logger.dbg(string.format("FingerTips: painted %d line(s) in %.1f ms", #panel.lines, (os.clock() - t0) * 1000))
 end
 
 return Panel
