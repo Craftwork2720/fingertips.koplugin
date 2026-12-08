@@ -4,9 +4,9 @@ FingerTips
 While you hold and drag to select text, your fingertip covers the words you
 are selecting. FingerTips:
 
-  * while you hold still, shows a magnifier near the selection's end, like
-    Android's: a zoomed copy of the page there, so the words under your
-    fingertip stay readable (a live zoom is unreadable on e-ink);
+  * shows a fixed magnifier pane at the screen edge during selection,
+    refreshed in place when you pause (a live, moving zoom is unreadable
+    on e-ink);
   * selects whole words, snapping the end to word boundaries as you drag,
     and lets either end cross the other;
   * shows Android-style handles at both ends once you lift your finger;
@@ -104,6 +104,9 @@ function FingerTips:init()
     self.focus = nil  -- screen point the magnifier centres on (the selection end)
     self.loupe_visible = false
     self.loupe_timer = nil
+    self.loupe_focus = nil -- the point the fixed pane is showing
+    self.loupe_dock = nil  -- "top" or "bottom" edge, chosen at gesture start
+    self.loupe_x = nil     -- fixed horizontal centre of the pane
     -- nil: nothing shown; "drag": selecting (magnifier + handles);
     -- "bar": action bar shown (handles); "handle": dragging a handle
     -- (magnifier + handles)
@@ -338,16 +341,26 @@ function FingerTips:snapToWord(pos)
     return Geom:new{ x = x, y = y, w = 0, h = 0 }
 end
 
--- The magnifier is only shown once the selection has been still for a
--- moment: while it moves it would be a blur of e-ink refreshes, and a live
--- zoom is unreadable. The handles stay visible throughout.
+-- The magnifier is a fixed pane for the whole gesture: it appears once, on
+-- the screen edge opposite the finger, and never moves or hides while the
+-- finger is down. Its content refreshes in place only when the finger
+-- rests, so there is no live zoom and no mid-gesture blinking.
 function FingerTips:showLoupeNow()
-    self.loupe_visible = self.show_loupe
+    if not (self.show_loupe and self.focus) then
+        self.loupe_visible = false
+        return
+    end
+    local sh = Screen:getHeight()
+    self.loupe_dock = self.focus.y < sh / 2 and "bottom" or "top"
+    self.loupe_x = self.focus.x
+    self.loupe_focus = { x = self.focus.x, y = self.focus.y }
+    self.loupe_visible = true
     if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
 end
 
 function FingerTips:hideLoupe()
     self.loupe_visible = false
+    self.loupe_focus = nil
     if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
 end
 
@@ -361,27 +374,35 @@ function FingerTips:scheduleLoupe()
 end
 
 function FingerTips:onLoupePause()
-    if self.show_loupe and (self.phase == "drag" or self.phase == "handle") then
+    if self.show_loupe and (self.phase == "drag" or self.phase == "handle")
+            and self.focus then
+        self.loupe_focus = { x = self.focus.x, y = self.focus.y }
         self.loupe_visible = true
         self:update()
     end
 end
 
--- Hands a snapped point to KOReader and moves the magnifier to it.
+-- Hands a snapped point to KOReader; the fixed pane catches up on a pause.
 function FingerTips:panTo(pos)
     local snapped = self:snapToWord(pos)
     local changed = not self.focus
         or self.focus.x ~= snapped.x or self.focus.y ~= snapped.y
     self.focus = { x = snapped.x, y = snapped.y }
     if changed then
-        -- The selection moved: hide the zoom until the finger rests.
-        self.loupe_visible = false
         self:scheduleLoupe()
     end
     local ret
     if self._doPan then ret = self._doPan({ ges = "hold_pan", pos = snapped }) end
     self:update()
     return ret
+end
+
+-- Hebrew, Arabic, Syriac, Thaana and NKo start with UTF-8 lead bytes
+-- D6..DF. Any such character in the selection means the text reads RTL.
+function FingerTips:isRTL()
+    local sel = self.ui.highlight and self.ui.highlight.selected_text
+    local text = sel and sel.text
+    return text ~= nil and text:find("[\214-\223]") ~= nil
 end
 
 -- Recompute what to show for the current phase and selection, and ask for a
@@ -412,7 +433,10 @@ function FingerTips:update()
                 border = self.border,
                 radius = self.radius,
                 focus = magnify and self.show_loupe and self.loupe_visible
-                    and self.focus or nil,
+                    and self.loupe_focus or nil,
+                dock = self.loupe_dock,
+                loupe_x = self.loupe_x,
+                rtl = magnify and self:isRTL() or false,
                 no_handles = self.phase == "drag",
                 hide_handle = hide_handle,
             })

@@ -4,7 +4,7 @@
 
 A KOReader plugin that makes selecting text work more like it does on a phone. When you long-press and drag to highlight, your fingertip normally covers the words you're selecting. You can't even tell if you've selected the right words. And then when you let go, a pop-up with action options covers up your selection again. FingerTips solves both those problems.
 
-- When you pause while selecting, a **magnifier** appears above the selection, zoomed in on its end, so you can see the words your fingertip covers. **Handles** appear once you lift your finger.
+- During selection a **fixed magnifier pane** sits at the top or bottom of the screen, on the side opposite your finger, showing the words under your fingertip. It stays put and refreshes when you pause. **Handles** appear once you lift your finger.
 - The selection **snaps to whole words**, like Android's, and either end can be dragged past the other.
 - **Android-style handles** at both ends let you adjust the selection after you lift your finger.
 - Dragging to the **next or previous page** stays KOReader's own: drag into the corner, as usual.
@@ -37,7 +37,7 @@ To uninstall, delete the folder.
 
 Long-press a word and, without lifting, drag.
 
-- When your finger rests, a **magnifier** appears near the selection's end, showing that part of the page zoomed in. While you keep moving it stays out of the way, since a live zoom is hard to read on e-ink. No handles are drawn during this first selection; they appear when you lift your finger.
+- A **magnifier pane** is shown for the whole selection at the top or bottom edge (opposite your finger): a wide, short strip showing mostly the text ahead, in the book's reading direction (including right-to-left). It never follows the finger; its content refreshes in place when you pause, since a live zoom is unreadable on e-ink. No handles are drawn during this first selection; they appear when you lift your finger.
 - The selection **covers whole words** as you drag; moving to another line extends it to the end of the word under your finger.
 - Drag **backwards** (up or to the left) to extend the selection the other way. Either end can be dragged past the other.
 - **Onto the next page:** drag into the bottom-right corner (or top-left), as in KOReader without the plugin.

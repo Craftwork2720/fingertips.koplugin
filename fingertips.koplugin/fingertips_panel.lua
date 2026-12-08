@@ -22,10 +22,17 @@ local Panel = {}
 
 -- The magnifier enlarges the page by ZOOM, and shows about MAG_LINES line
 -- heights of it; MAG_ASPECT is the source's width / height. A smaller ZOOM
--- is cheaper to repaint on e-ink.
-local ZOOM = 2
-local MAG_LINES = 2.2
-local MAG_ASPECT = 2.6
+-- is cheaper to repaint on e-ink. LEAD is the fraction of the source that
+-- lies before the selection end (in reading order), so most of the bubble
+-- shows the text still ahead.
+local ZOOM = 1.5
+local MAG_LINES = 2.0
+local MAG_ASPECT = 4.0
+local LEAD = 0.35
+-- Minimum gap between the selection end and the bubble, in screen-scaled
+-- units: with small fonts the bubble is small too, and the finger would
+-- cover it without a finger-sized clearance.
+local FINGER_GAP = 30
 
 local ARC_STEPS = 8 -- segments per rounded corner
 
@@ -198,8 +205,11 @@ Works out the magnifier's rectangle and the source area it copies.
 focus: the screen point at the end of the selection; the bubble sits near
 it and shows the text around it. It moves only when the selection changes
 (word by word), so e-ink doesn't have to chase the finger.
+rtl: the text is read right to left, so the source is offset the other way.
+dock: "top" or "bottom" to pin the bubble to that screen edge; x is its
+fixed horizontal centre. Without a dock it prefers the space above focus.
 ]]
-function Panel.computeLoupe(focus, line_h, border, radius)
+function Panel.computeLoupe(focus, line_h, border, radius, rtl, dock, x)
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
     local margin = Screen:scaleBySize(6)
 
@@ -211,24 +221,35 @@ function Panel.computeLoupe(focus, line_h, border, radius)
     end
     local src_w = math.max(1, math.floor(bw / ZOOM + 0.5))
     local src_h = math.max(1, math.floor(bh / ZOOM + 0.5))
-    bw, bh = src_w * ZOOM, src_h * ZOOM
 
-    -- Above the selection's end; below it when there's no room above.
-    local gap = math.max(Screen:scaleBySize(10), math.floor(line_h * 0.9 + 0.5))
-    local bx = math.floor(focus.x - bw / 2 + 0.5)
-    bx = math.max(margin, math.min(screen_w - margin - bw, bx))
-    local by = math.floor(focus.y - gap - bh + 0.5)
-    if by < margin then
-        local below = math.floor(focus.y + gap + 0.5)
-        if below + bh <= screen_h - margin then
-            by = below
-        else
-            by = math.max(margin, math.min(screen_h - margin - bh, by))
+    local bx, by
+    if dock then
+        -- A fixed pane at the screen edge, chosen once per gesture.
+        x = x or focus.x
+        bx = math.floor(x - bw / 2 + 0.5)
+        bx = math.max(margin, math.min(screen_w - margin - bw, bx))
+        by = dock == "bottom" and (screen_h - margin - bh) or margin
+    else
+        -- Above the selection's end; below it when there's no room above.
+        local gap = math.max(Screen:scaleBySize(FINGER_GAP), math.floor(line_h * 0.9 + 0.5))
+        bx = math.floor(focus.x - bw / 2 + 0.5)
+        bx = math.max(margin, math.min(screen_w - margin - bw, bx))
+        by = math.floor(focus.y - gap - bh + 0.5)
+        if by < margin then
+            local below = math.floor(focus.y + gap + 0.5)
+            if below + bh <= screen_h - margin then
+                by = below
+            else
+                by = math.max(margin, math.min(screen_h - margin - bh, by))
+            end
         end
     end
 
-    -- The text around the selection's end, kept on screen.
-    local sx = math.floor(focus.x - src_w / 2 + 0.5)
+    -- The text around the selection's end, kept on screen. Most of the
+    -- bubble shows what comes next: less of the source before the end in
+    -- LTR, mirrored for RTL, so the selection edge isn't in the middle.
+    local lead = rtl and (1 - LEAD) or LEAD
+    local sx = math.floor(focus.x - src_w * lead + 0.5)
     sx = math.max(0, math.min(screen_w - src_w, sx))
     local sy = math.floor(focus.y - src_h / 2 + 0.5)
     sy = math.max(0, math.min(screen_h - src_h, sy))
@@ -252,9 +273,10 @@ end
 --[[
 Works out what to draw. lines: screen boxes of the selected lines, top to
 bottom. opts: border and radius (pixels, already screen-scaled), focus
-(screen point of the selection's end; the magnifier is left out without it),
-no_handles (the first selection drag draws none) and hide_handle ("start" or
-"stop": the one being dragged).
+(screen point the magnifier shows; it is left out without it), rtl (the text
+reads right to left), dock and loupe_x (the fixed edge and centre of the
+magnifier), no_handles (the first selection drag draws none) and hide_handle
+("start" or "stop": the one being dragged).
 Returns nil when there is nothing to draw.
 ]]
 function Panel.computeLayout(lines, opts)
@@ -275,7 +297,8 @@ function Panel.computeLayout(lines, opts)
     end
 
     if opts.focus then
-        local loupe = Panel.computeLoupe(opts.focus, line_h, opts.border, opts.radius)
+        local loupe = Panel.computeLoupe(opts.focus, line_h, opts.border, opts.radius,
+            opts.rtl, opts.dock, opts.loupe_x)
         if loupe then
             layout.loupe = loupe
             region = region and region:combine(loupe.region) or loupe.region
