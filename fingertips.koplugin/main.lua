@@ -4,9 +4,9 @@ FingerTips
 While you hold and drag to select text, your fingertip covers the words you
 are selecting. FingerTips:
 
-  * shows a fixed magnifier pane at the screen edge during selection,
-    refreshed in place when you pause (a live, moving zoom is unreadable
-    on e-ink);
+  * shows a magnifier near the selection for the whole gesture; it does not
+    chase the finger, but catches up when you pause (a live, moving zoom is
+    unreadable on e-ink);
   * selects whole words, snapping the end to word boundaries as you drag,
     and lets either end cross the other;
   * shows Android-style handles at both ends once you lift your finger;
@@ -104,9 +104,7 @@ function FingerTips:init()
     self.focus = nil  -- screen point the magnifier centres on (the selection end)
     self.loupe_visible = false
     self.loupe_timer = nil
-    self.loupe_focus = nil -- the point the fixed pane is showing
-    self.loupe_dock = nil  -- "top" or "bottom" edge, chosen at gesture start
-    self.loupe_x = nil     -- fixed horizontal centre of the pane
+    self.loupe_focus = nil -- the point the pane shows and sits at
     -- nil: nothing shown; "drag": selecting (magnifier + handles);
     -- "bar": action bar shown (handles); "handle": dragging a handle
     -- (magnifier + handles)
@@ -341,18 +339,15 @@ function FingerTips:snapToWord(pos)
     return Geom:new{ x = x, y = y, w = 0, h = 0 }
 end
 
--- The magnifier is a fixed pane for the whole gesture: it appears once, on
--- the screen edge opposite the finger, and never moves or hides while the
--- finger is down. Its content refreshes in place only when the finger
--- rests, so there is no live zoom and no mid-gesture blinking.
+-- The magnifier stays visible for the whole gesture, near the selection:
+-- it does not follow the moving finger, but when the finger rests it comes
+-- over to the current selection end and refreshes there. No mid-gesture
+-- blinking, and at most one move + refresh per pause.
 function FingerTips:showLoupeNow()
     if not (self.show_loupe and self.focus) then
         self.loupe_visible = false
         return
     end
-    local sh = Screen:getHeight()
-    self.loupe_dock = self.focus.y < sh / 2 and "bottom" or "top"
-    self.loupe_x = self.focus.x
     self.loupe_focus = { x = self.focus.x, y = self.focus.y }
     self.loupe_visible = true
     if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
@@ -434,8 +429,6 @@ function FingerTips:update()
                 radius = self.radius,
                 focus = magnify and self.show_loupe and self.loupe_visible
                     and self.loupe_focus or nil,
-                dock = self.loupe_dock,
-                loupe_x = self.loupe_x,
                 rtl = magnify and self:isRTL() or false,
                 no_handles = self.phase == "drag",
                 hide_handle = hide_handle,
