@@ -222,7 +222,11 @@ function Panel.computeLoupe(focus, line_h, border, radius, rtl)
 
     -- Above the selection's end; below it when there's no room above.
     local gap = math.max(Screen:scaleBySize(FINGER_GAP), math.floor(line_h * 0.9 + 0.5))
-    local bx = math.floor(focus.x - bw / 2 + 0.5)
+    -- The selection edge is LEAD of the way into the bubble; shift the
+    -- bubble by the same amount so that edge sits directly above the
+    -- page's selection edge, while most of the bubble shows text ahead.
+    local lead = rtl and (1 - LEAD) or LEAD
+    local bx = math.floor(focus.x - bw * lead + 0.5)
     bx = math.max(margin, math.min(screen_w - margin - bw, bx))
     local by = math.floor(focus.y - gap - bh + 0.5)
     if by < margin then
@@ -237,7 +241,6 @@ function Panel.computeLoupe(focus, line_h, border, radius, rtl)
     -- The text around the selection's end, kept on screen. Most of the
     -- bubble shows what comes next: less of the source before the end in
     -- LTR, mirrored for RTL, so the selection edge isn't in the middle.
-    local lead = rtl and (1 - LEAD) or LEAD
     local sx = math.floor(focus.x - src_w * lead + 0.5)
     sx = math.max(0, math.min(screen_w - src_w, sx))
     local sy = math.floor(focus.y - src_h / 2 + 0.5)
