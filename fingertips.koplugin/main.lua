@@ -291,23 +291,19 @@ function FingerTips:anchorFromWord(hl)
     if p then hl.hold_pos = p end
 end
 
--- Which edge of the word under the dragged point to snap to: the one away
--- from the fixed end, so the selection always covers whole words.
-local function snapEdge(box, anchor)
-    local end_edge
+-- Which side of the word to extend to: the far one from the fixed end.
+local function snapSide(box, anchor)
     if anchor.y < box.y then
-        end_edge = true -- the fixed end is above: dragging down
+        return true -- the fixed end is above: dragging down
     elseif anchor.y > box.y + box.h then
-        end_edge = false -- the fixed end is below: dragging up
+        return false -- the fixed end is below: dragging up
     elseif anchor.x < box.x then
-        end_edge = true
+        return true
     elseif anchor.x > box.x + box.w then
-        end_edge = false
+        return false
     else -- the fixed end is in this word: take the far edge
-        end_edge = anchor.x < box.x + box.w / 2
+        return anchor.x < box.x + box.w / 2
     end
-    local x = end_edge and (box.x + box.w - 1) or (box.x + 1)
-    return x, box.y + box.h / 2
 end
 
 -- The point KOReader should get: the edge of the word at pos, in the
@@ -346,7 +342,33 @@ function FingerTips:snapToWord(pos)
     if not (ok and word and word.sbox) then return pos end
     local box = self.ui.view:pageToScreenTransform(page_pos.page, word.sbox)
     if not (box and box.w > 0 and box.h > 0) then return pos end
-    local x, y = snapEdge(box, anchor)
+    local end_edge = snapSide(box, anchor)
+    -- A word hyphenated across lines has a single bounding box spanning both;
+    -- its midpoint falls in the gutter between them, where KOReader can't
+    -- resolve a position. Use the real segment on the end line instead: the
+    -- last one when extending forward, the first when extending backward.
+    local use = box
+    if type(word.pos0) == "string" and type(word.pos1) == "string" then
+        local ok_seg, segs = pcall(doc.getScreenBoxesFromPositions,
+            doc, word.pos0, word.pos1, true)
+        if ok_seg and type(segs) == "table" and #segs > 0 then
+            local first, last
+            for i = 1, #segs do
+                local r = self.ui.view:pageToScreenTransform(page_pos.page, segs[i])
+                if r and r.w > 0 and r.h > 0 then
+                    if not first or r.y < first.y then first = r end
+                    if not last or r.y > last.y then last = r end
+                end
+            end
+            if end_edge and last then
+                use = last
+            elseif not end_edge and first then
+                use = first
+            end
+        end
+    end
+    local x = end_edge and (use.x + use.w - 1) or (use.x + 1)
+    local y = use.y + use.h / 2
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     x = math.max(0, math.min(sw - 1, x))
     y = math.max(0, math.min(sh - 1, y))
