@@ -38,7 +38,7 @@ To uninstall, delete the folder.
 Long-press a word and, without lifting, drag.
 
 - A **magnifier** is shown near the selection for the whole gesture: a wide, short strip showing mostly the text ahead, in the book's reading direction (including right-to-left). It doesn't follow the moving finger; when you pause, it jumps to the current end and refreshes there — no live zoom, no blinking. No handles are drawn during this first selection; they appear when you lift your finger.
-- The selection **covers whole words** as you drag; moving to another line extends it to the end of the word under your finger.
+- The selection **covers whole words** as you drag; moving to another line extends it to the end of the word under your finger. Dragging into the left or right margin selects up to the line edge, as in KOReader itself, instead of pulling in a word from the next line.
 - Drag **backwards** (up or to the left) to extend the selection the other way. Either end can be dragged past the other.
 - **Onto the next page:** drag into the bottom-right corner (or top-left), as in KOReader without the plugin.
 - A long-press on a single word without dragging still opens the dictionary, as usual.

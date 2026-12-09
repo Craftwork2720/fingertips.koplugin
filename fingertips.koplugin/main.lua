@@ -322,6 +322,20 @@ function FingerTips:snapToWord(pos)
     if hl and hl.allow_corner_scroll and inCorner(pos) then
         return pos
     end
+    -- In the page margins, leave the point alone too: crengine then stops
+    -- at the end/start of the line, as it does without the plugin, instead
+    -- of snapping to a word on the next line.
+    local doc = self.ui.document
+    if type(doc.getPageMargins) == "function" then
+        local ok, m = pcall(doc.getPageMargins, doc)
+        if ok and type(m) == "table" then
+            -- crengine reports the margins from the screen edges.
+            local screen_w = Screen:getWidth()
+            if pos.x < (m.left or 0) or pos.x > screen_w - (m.right or 0) then
+                return pos
+            end
+        end
+    end
     local anchor = hl and hl.hold_pos
     if not anchor then return pos end
     local page_pos = self.ui.view:screenToPageTransform(
