@@ -88,12 +88,23 @@ local RADIUS = Screen:scaleBySize(9)
 -- How the magnifier follows the finger (both settable in the menu).
 --   "pause": it stays put while the selection changes and catches up to the
 --            selection end after the finger rests for a moment.
---   "live":  it follows the finger, but moves at a limited rate so e-ink is
---            not repainted on every touch event.
+--   "live":  it follows the finger, either on every movement (fast screens)
+--            or at a limited rate so e-ink is not repainted too often.
+-- Phones, tablets and desktops repaint fast enough for every movement; e-ink
+-- cannot, so there it defaults to 2 refreshes a second. The SDL emulator
+-- reports an e-ink screen (it emulates one) but runs on a fast display.
+local function fast_screen()
+    if not Device:hasEinkScreen() then return true end
+    if type(Device.isEmulator) == "function" and Device:isEmulator() then return true end
+    if type(Device.isDesktop) == "function" and Device:isDesktop() then return true end
+    return false
+end
+local FAST_SCREEN = fast_screen()
 local LOUPE_DELAY = 0.5           -- pause mode default, in seconds
 local LOUPE_PAUSE_CHOICES = { 0.3, 0.5, 1 }
-local LOUPE_LIVE = 0.5            -- live mode default: 2 refreshes/s (best on e-ink)
-local LOUPE_LIVE_CHOICES = { 0.2, 0.3, 0.5 }
+-- 0 means every movement; otherwise the minimum gap between moves, in seconds.
+local LOUPE_LIVE = FAST_SCREEN and 0 or 0.5
+local LOUPE_LIVE_CHOICES = { 0, 0.2, 0.3, 0.5 }
 
 
 -- Not is_doc_only: the plugin also loads in the file browser, so its
@@ -107,9 +118,9 @@ function FingerTips:init()
     self.enabled = G_reader_settings:nilOrTrue("fingertips_enabled")
     self.show_menu = G_reader_settings:nilOrTrue("fingertips_menu")
     self.show_loupe = G_reader_settings:nilOrTrue("fingertips_loupe")
-    -- "pause" or "live"; both are offered in the menu. Live at 2 refreshes
-    -- a second is the default: it tested best on e-ink. The timings are only
-    -- used by their own mode, so each has its own stored value.
+    -- "pause" or "live"; both are offered in the menu. Live is the default,
+    -- every movement on a fast screen and 2 refreshes a second on e-ink. The
+    -- timings are only used by their own mode, so each has its own value.
     self.loupe_follow = G_reader_settings:readSetting("fingertips_loupe_follow")
         or "live"
     if self.loupe_follow ~= "live" then self.loupe_follow = "pause" end
@@ -426,6 +437,14 @@ function FingerTips:scheduleLoupe()
         self.loupe_timer = function() self:onLoupeTick() end
     end
     if self.loupe_follow == "live" then
+        if self.loupe_live <= 0 then
+            -- Fast screen: follow every movement. Don't repaint here: panTo
+            -- applies the pan and then calls update(), which will place the
+            -- bubble with the new selection and one refresh.
+            self.loupe_focus = { x = self.focus.x, y = self.focus.y }
+            self.loupe_visible = true
+            return
+        end
         -- Throttle, not debounce: leave an already pending tick alone, so a
         -- steadily moving finger still gets refreshes at the chosen rate.
         if self.loupe_pending then return end
@@ -751,12 +770,18 @@ function FingerTips:addToMainMenu(menu_items)
     local live_choices = {}
     for i = 1, #LOUPE_LIVE_CHOICES do
         local v = LOUPE_LIVE_CHOICES[i]
-        live_choices[#live_choices + 1] = {
-            text = T(_("%1 per second"), math.floor(1 / v + 0.5)),
+        local item = {
             radio = true,
             checked_func = function() return self.loupe_live == v end,
             callback = function() self:setLoupeTiming("live", v) end,
         }
+        if v > 0 then
+            item.text = T(_("%1 per second"), math.floor(1 / v + 0.5))
+        else
+            item.text = _("Every movement")
+            item.help_text = _("Moves with your finger on every change. Smooth on phones, tablets and desktops; heavy on e-ink.")
+        end
+        live_choices[#live_choices + 1] = item
     end
     menu_items.fingertips = {
         text = _("FingerTips"),
