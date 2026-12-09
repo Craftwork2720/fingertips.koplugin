@@ -228,6 +228,9 @@ function Panel.computeLoupe(focus, line_h, border, radius, rtl)
     local lead = rtl and (1 - LEAD) or LEAD
     local bx = math.floor(focus.x - bw * lead + 0.5)
     bx = math.max(margin, math.min(screen_w - margin - bw, bx))
+    -- If the bubble had to be clamped at the screen edge, the source is
+    -- shifted instead so the edge still lands above its place on the page.
+    local edge = math.max(0, math.min(bw, focus.x - bx))
     local by = math.floor(focus.y - gap - bh + 0.5)
     if by < margin then
         local below = math.floor(focus.y + gap + 0.5)
@@ -240,8 +243,9 @@ function Panel.computeLoupe(focus, line_h, border, radius, rtl)
 
     -- The text around the selection's end, kept on screen. Most of the
     -- bubble shows what comes next: less of the source before the end in
-    -- LTR, mirrored for RTL, so the selection edge isn't in the middle.
-    local sx = math.floor(focus.x - src_w * lead + 0.5)
+    -- LTR, mirrored for RTL. The exact amount follows where the edge had
+    -- to land in the (possibly clamped) bubble.
+    local sx = math.floor(focus.x - edge * src_w / bw + 0.5)
     sx = math.max(0, math.min(screen_w - src_w, sx))
     local sy = math.floor(focus.y - src_h / 2 + 0.5)
     sy = math.max(0, math.min(screen_h - src_h, sy))
