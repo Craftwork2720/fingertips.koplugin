@@ -4,7 +4,7 @@
 
 A KOReader plugin that makes selecting text work more like it does on a phone. When you long-press and drag to highlight, your fingertip normally covers the words you're selecting. You can't even tell if you've selected the right words. And then when you let go, a pop-up with action options covers up your selection again. FingerTips solves both those problems.
 
-- During selection a **magnifier** floats near the selection, showing the words under your fingertip. It doesn't chase your finger; when you pause it catches up to the current selection end. **Handles** appear once you lift your finger.
+- During selection a **magnifier** floats near the selection, showing the words under your fingertip. By default it follows your finger in steps a couple of times a second, which suits e-ink; you can make it stay put and catch up when you pause (see Settings). **Handles** appear once you lift your finger.
 - The selection **snaps to whole words**, like Android's, and either end can be dragged past the other.
 - **Android-style handles** at both ends let you adjust the selection after you lift your finger.
 - Dragging to the **next or previous page** stays KOReader's own: drag into the corner, as usual.
@@ -37,7 +37,7 @@ To uninstall, delete the folder.
 
 Long-press a word and, without lifting, drag.
 
-- A **magnifier** is shown near the selection for the whole gesture: a wide, short strip showing mostly the text ahead, in the book's reading direction (including right-to-left). The selection edge in the strip sits directly above the edge in the page, for a continuous feel. It doesn't follow the moving finger; when you pause, it jumps to the current end and refreshes there — no live zoom, no blinking. No handles are drawn during this first selection; they appear when you lift your finger.
+- A **magnifier** is shown near the selection for the whole gesture: a wide, short strip showing mostly the text ahead, in the book's reading direction (including right-to-left). The selection edge in the strip sits directly above the edge in the page, for a continuous feel. By default it follows the moving finger in steps a couple of times a second — often enough to keep up, rare enough not to smear on e-ink. Under **Magnifier follow** you can instead have it stay put and catch up when you pause. No handles are drawn during this first selection; they appear when you lift your finger.
 - The selection **covers whole words** as you drag; moving to another line extends it to the end of the word under your finger. Dragging into the left or right margin selects up to the line edge, as in KOReader itself, instead of pulling in a word from the next line.
 - Drag **backwards** (up or to the left) to extend the selection the other way. Either end can be dragged past the other.
 - **Onto the next page:** drag into the bottom-right corner (or top-left), as in KOReader without the plugin.
@@ -52,11 +52,14 @@ Long-press a word and, without lifting, drag.
 
 ### Settings
 
-Top menu → Tools tab (wrench icon) → FingerTips (just below Profiles). These are reachable any time, whether you're reading or on the home screen:
+Top menu → Tools tab (wrench icon) → FingerTips (just below Profiles). These settings are shown while you're reading a book (not on the home screen), because that's where they apply:
 
 - **FingerTips on**: the main on/off switch. When it's off, selecting text works exactly as it does without the plugin.
 - **Use FingerTips menu**: keep this on to use FingerTips' compact menu above the selection. Turn it off if you'd rather keep the highlight menu you already use: KOReader's own, or another plugin's. FingerTips still works for selecting text, but when you lift your finger your usual menu appears.
-- **Magnifier**: keep this on for the zoomed preview that appears when you pause while selecting. Turn it off to leave it out; selecting and the handles work the same.
+- **Magnifier**: keep this on for the zoomed preview while you select. Turn it off to leave it out; selecting and the handles work the same.
+- **Magnifier follow**: **Live** (default) makes the magnifier follow your finger while you drag, moving a few times a second. **On pause** keeps it where it is and moves it to the selection end when your finger rests — the calmest on e-ink.
+  - **Pause before catching up** (On pause): how long your finger has to rest first: 0.3 s, 0.5 s, or 1 s.
+  - **Live refresh rate** (Live): how often it moves — 5, 3, or 2 times per second. **2 per second** is the default and works best with e-ink; fewer refreshes mean less ghosting but a laggier strip.
 - **Customize menu**: choose which actions appear and in what order. (Available while you're reading a book, when **Use FingerTips menu** is on.)
   - **One row per set** shows 3 actions plus More; **Two rows per set** shows 7 plus More.
   - You can move your most-used actions to the first set for easy access. Tap an action to pick it, then use **Move up** and **Move down**. Tap its box to put it in the menu or take it out entirely.

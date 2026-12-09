@@ -35,6 +35,7 @@ local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local Actions = require("fingertips_actions")
 local Arrange = require("fingertips_arrange")
@@ -48,20 +49,21 @@ local Screen = Device.screen
 -- so it sits under Profiles instead. The order modules are plain tables;
 -- the menu sorter reads the same cached ones.
 local function placeMenuAfterProfiles()
-    for _, mod in ipairs({ "ui/elements/reader_menu_order", "ui/elements/filemanager_menu_order" }) do
-        local ok, order = pcall(require, mod)
-        local tools = ok and type(order) == "table" and order.tools
-        if type(tools) == "table" then
-            local present = false
-            for _, id in ipairs(tools) do
-                if id == "fingertips" then present = true; break end
-            end
-            if not present then
-                for i, id in ipairs(tools) do
-                    if id == "profiles" then
-                        table.insert(tools, i + 1, "fingertips")
-                        break
-                    end
+    -- Only the reader menu gets the item now, so only that order is touched.
+    -- (The file browser order lists menu ids; an id with no item logs a
+    -- "menu id not found" warning each time its menu is built.)
+    local ok, order = pcall(require, "ui/elements/reader_menu_order")
+    local tools = ok and type(order) == "table" and order.tools
+    if type(tools) == "table" then
+        local present = false
+        for _, id in ipairs(tools) do
+            if id == "fingertips" then present = true; break end
+        end
+        if not present then
+            for i, id in ipairs(tools) do
+                if id == "profiles" then
+                    table.insert(tools, i + 1, "fingertips")
+                    break
                 end
             end
         end
@@ -83,9 +85,15 @@ end
 local BORDER = Size.border.window
 local RADIUS = Screen:scaleBySize(9)
 
--- A live zoom is unreadable on e-ink, so the magnifier hides while the
--- selection changes and comes back after this pause.
-local LOUPE_DELAY = 0.5
+-- How the magnifier follows the finger (both settable in the menu).
+--   "pause": it stays put while the selection changes and catches up to the
+--            selection end after the finger rests for a moment.
+--   "live":  it follows the finger, but moves at a limited rate so e-ink is
+--            not repainted on every touch event.
+local LOUPE_DELAY = 0.5           -- pause mode default, in seconds
+local LOUPE_PAUSE_CHOICES = { 0.3, 0.5, 1 }
+local LOUPE_LIVE = 0.5            -- live mode default: 2 refreshes/s (best on e-ink)
+local LOUPE_LIVE_CHOICES = { 0.2, 0.3, 0.5 }
 
 
 -- Not is_doc_only: the plugin also loads in the file browser, so its
@@ -99,11 +107,22 @@ function FingerTips:init()
     self.enabled = G_reader_settings:nilOrTrue("fingertips_enabled")
     self.show_menu = G_reader_settings:nilOrTrue("fingertips_menu")
     self.show_loupe = G_reader_settings:nilOrTrue("fingertips_loupe")
+    -- "pause" or "live"; both are offered in the menu. Live at 2 refreshes
+    -- a second is the default: it tested best on e-ink. The timings are only
+    -- used by their own mode, so each has its own stored value.
+    self.loupe_follow = G_reader_settings:readSetting("fingertips_loupe_follow")
+        or "live"
+    if self.loupe_follow ~= "live" then self.loupe_follow = "pause" end
+    self.loupe_delay = tonumber(G_reader_settings:readSetting("fingertips_loupe_delay"))
+        or LOUPE_DELAY
+    self.loupe_live = tonumber(G_reader_settings:readSetting("fingertips_loupe_live"))
+        or LOUPE_LIVE
     self.border = BORDER
     self.radius = RADIUS
     self.focus = nil  -- screen point the magnifier centres on (the selection end)
     self.loupe_visible = false
     self.loupe_timer = nil
+    self.loupe_pending = false -- a live-mode refresh is already scheduled
     self.loupe_focus = nil -- the point the pane shows and sits at
     -- nil: nothing shown; "drag": selecting (magnifier + handles);
     -- "bar": action bar shown (handles); "handle": dragging a handle
@@ -375,10 +394,14 @@ function FingerTips:snapToWord(pos)
     return Geom:new{ x = x, y = y, w = 0, h = 0 }
 end
 
--- The magnifier stays visible for the whole gesture, near the selection:
--- it does not follow the moving finger, but when the finger rests it comes
--- over to the current selection end and refreshes there. No mid-gesture
--- blinking, and at most one move + refresh per pause.
+-- The magnifier stays visible for the whole gesture, near the selection.
+-- How it follows is the user's choice:
+--   "pause": it does not move while the finger moves; when the finger rests
+--            for self.loupe_delay it comes over to the selection end and
+--            refreshes there. No mid-gesture blinking.
+--   "live":  it follows the moving finger, but moves and refreshes at most
+--            once every self.loupe_live seconds, so e-ink is not redrawn on
+--            every touch event.
 function FingerTips:showLoupeNow()
     if not (self.show_loupe and self.focus) then
         self.loupe_visible = false
@@ -387,24 +410,35 @@ function FingerTips:showLoupeNow()
     self.loupe_focus = { x = self.focus.x, y = self.focus.y }
     self.loupe_visible = true
     if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
+    self.loupe_pending = false
 end
 
 function FingerTips:hideLoupe()
     self.loupe_visible = false
     self.loupe_focus = nil
     if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
+    self.loupe_pending = false
 end
 
 function FingerTips:scheduleLoupe()
     if not self.show_loupe then return end
     if not self.loupe_timer then
-        self.loupe_timer = function() self:onLoupePause() end
+        self.loupe_timer = function() self:onLoupeTick() end
     end
-    UIManager:unschedule(self.loupe_timer)
-    UIManager:scheduleIn(LOUPE_DELAY, self.loupe_timer)
+    if self.loupe_follow == "live" then
+        -- Throttle, not debounce: leave an already pending tick alone, so a
+        -- steadily moving finger still gets refreshes at the chosen rate.
+        if self.loupe_pending then return end
+        self.loupe_pending = true
+        UIManager:scheduleIn(self.loupe_live, self.loupe_timer)
+    else
+        UIManager:unschedule(self.loupe_timer)
+        UIManager:scheduleIn(self.loupe_delay, self.loupe_timer)
+    end
 end
 
-function FingerTips:onLoupePause()
+function FingerTips:onLoupeTick()
+    self.loupe_pending = false
     if self.show_loupe and (self.phase == "drag" or self.phase == "handle")
             and self.focus then
         self.loupe_focus = { x = self.focus.x, y = self.focus.y }
@@ -413,7 +447,28 @@ function FingerTips:onLoupePause()
     end
 end
 
--- Hands a snapped point to KOReader; the fixed pane catches up on a pause.
+function FingerTips:setLoupeFollow(mode)
+    self.loupe_follow = mode
+    G_reader_settings:saveSetting("fingertips_loupe_follow", mode)
+    -- Take effect at once, even mid-gesture: drop a pending catch-up.
+    if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
+    self.loupe_pending = false
+end
+
+function FingerTips:setLoupeTiming(kind, seconds)
+    if kind == "live" then
+        self.loupe_live = seconds
+        G_reader_settings:saveSetting("fingertips_loupe_live", seconds)
+    else
+        self.loupe_delay = seconds
+        G_reader_settings:saveSetting("fingertips_loupe_delay", seconds)
+    end
+    if self.loupe_timer then UIManager:unschedule(self.loupe_timer) end
+    self.loupe_pending = false
+end
+
+-- Hands a snapped point to KOReader; the magnifier catches up according to
+-- the follow mode.
 function FingerTips:panTo(pos)
     local snapped = self:snapToWord(pos)
     local changed = not self.focus
@@ -681,6 +736,28 @@ function FingerTips:showArrange()
 end
 
 function FingerTips:addToMainMenu(menu_items)
+    -- Reading-only settings: leave the file browser's menu alone.
+    if not self.ui.highlight then return end
+    local pause_choices = {}
+    for i = 1, #LOUPE_PAUSE_CHOICES do
+        local v = LOUPE_PAUSE_CHOICES[i]
+        pause_choices[#pause_choices + 1] = {
+            text = T(_("%1 s"), v),
+            radio = true,
+            checked_func = function() return self.loupe_delay == v end,
+            callback = function() self:setLoupeTiming("pause", v) end,
+        }
+    end
+    local live_choices = {}
+    for i = 1, #LOUPE_LIVE_CHOICES do
+        local v = LOUPE_LIVE_CHOICES[i]
+        live_choices[#live_choices + 1] = {
+            text = T(_("%1 per second"), math.floor(1 / v + 0.5)),
+            radio = true,
+            checked_func = function() return self.loupe_live == v end,
+            callback = function() self:setLoupeTiming("live", v) end,
+        }
+    end
     menu_items.fingertips = {
         text = _("FingerTips"),
         sorting_hint = "tools",
@@ -727,6 +804,47 @@ function FingerTips:addToMainMenu(menu_items)
                         self:update()
                     end
                 end,
+                separator = true,
+            },
+            {
+                text = _("Magnifier follow"),
+                help_text = _("How the magnifier tracks your finger while you drag."),
+                enabled_func = function() return self.enabled and self.show_loupe end,
+                sub_item_table = {
+                    {
+                        text = _("On pause"),
+                        help_text = _("The magnifier stays where it is and moves to the selection end when your finger rests."),
+                        radio = true,
+                        checked_func = function() return self.loupe_follow == "pause" end,
+                        callback = function() self:setLoupeFollow("pause") end,
+                    },
+                    {
+                        text = _("Live"),
+                        help_text = _("The magnifier follows your finger, moving a few times a second instead of on every movement."),
+                        radio = true,
+                        checked_func = function() return self.loupe_follow == "live" end,
+                        callback = function() self:setLoupeFollow("live") end,
+                    },
+                },
+            },
+            {
+                -- Only used by "On pause"; greyed in "Live" to show where it
+                -- applies without hiding the whole setting.
+                text = _("Pause before catching up"),
+                enabled_func = function()
+                    return self.enabled and self.show_loupe
+                        and self.loupe_follow == "pause"
+                end,
+                sub_item_table = pause_choices,
+            },
+            {
+                -- Only used by "Live".
+                text = _("Live refresh rate"),
+                enabled_func = function()
+                    return self.enabled and self.show_loupe
+                        and self.loupe_follow == "live"
+                end,
+                sub_item_table = live_choices,
             },
             {
                 -- Off a book (e.g. the file browser) the action list can't be
