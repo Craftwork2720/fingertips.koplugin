@@ -35,6 +35,7 @@ local Geom = require("ui/geometry")
 local BD = require("ui/bidi")
 local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
+local Widget = require("ui/widget/widget")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local _ = require("gettext")
@@ -116,6 +117,20 @@ local LOUPE_PAUSE_CHOICES = { 0.3, 0.5, 1 }
 local LOUPE_LIVE = FAST_SCREEN and 0 or 0.5
 local LOUPE_LIVE_CHOICES = { 0, 0.2, 0.3, 0.5 }
 
+-- KOReader closes hl.highlight_dialog when an action finishes, and several
+-- actions (Dictionary, Translate, Search, the note editor) ask it to keep
+-- the selection. This stand-in takes those closes instead of the bar, so the
+-- bar and its handles stay alive as long as the selection does. While the
+-- action's own dialog is on top it receives every touch anyway, so the bar
+-- sits idle underneath and works again the moment that dialog closes.
+local HighlightDialogProxy = Widget:extend{
+    name = "fingertips_dialog_proxy",
+}
+
+function HighlightDialogProxy:onCloseWidget()
+    if self.plugin then self.plugin:onDialogProxyClosed() end
+end
+
 
 -- Not is_doc_only: the plugin also loads in the file browser, so its
 -- settings are reachable from the home screen, not only while reading.
@@ -155,9 +170,8 @@ function FingerTips:init()
     self.layout = nil -- what to draw
     self.key = nil    -- fingerprint of the layout, to skip redundant refreshes
     self.bar = nil
-    self.restore_timer = nil -- re-shows the bar after a dialog took it
-    self.restore_seen = false -- a dialog has been covering the page
-    self.restore_tries = 0
+    self.dialog_proxy = nil -- what hl.highlight_dialog points at while the bar is up
+    self.keep_selection = false -- an action kept the selection on purpose
     self.handle_dx = 0     -- sideways offset while a handle is dragged
     self.handle_dy = 0     -- vertical offset: the edge stays off the finger
     placeMenuAfterProfiles()
@@ -173,7 +187,6 @@ end
 -- before the document goes away. Received as a module event from ReaderUI.
 function FingerTips:onCloseDocument()
     self:closeBar()
-    self:cancelBarRestore()
     self:hideLoupe()
     self.phase = nil
     self.parked_phase = nil
@@ -194,7 +207,7 @@ function FingerTips:wrapHighlight()
     hl.onHold = function(this, arg, ges, ...)
         local ret = orig_onHold(this, arg, ges, ...)
         plugin.parked_phase = nil
-        plugin:cancelBarRestore()
+        plugin.keep_selection = false
         if plugin.enabled and ges and ges.pos and not ges.from_keyselection then
             plugin.focus = { x = ges.pos.x, y = ges.pos.y }
             plugin.handle_dx = 0
@@ -228,10 +241,25 @@ function FingerTips:wrapHighlight()
         return plugin:panTo(ges.pos)
     end
 
+    -- Translate extends the selected xpointers to the whole sentence for a
+    -- better lookup, replacing selected_text with a table that has only the
+    -- text and xpointers — no sboxes. The screen still shows the original
+    -- selection, so keep its boxes: without them getLineBoxes()/handleAt()
+    -- find nothing and the handles would stop responding after the
+    -- translator window closes.
+    local orig_translate = hl.translate
+    hl.translate = function(this, ...)
+        local boxes = this.selected_text and this.selected_text.sboxes
+        local ret = orig_translate(this, ...)
+        if boxes and this.selected_text and not this.selected_text.sboxes then
+            this.selected_text.sboxes = boxes
+        end
+        return ret
+    end
+
     local orig_onHoldRelease = hl.onHoldRelease
     hl.onHoldRelease = function(this, ...)
         plugin.parked_phase = nil
-        plugin:cancelBarRestore()
         plugin:hideLoupe()
         -- Finger lifted: drop the magnifier before whatever comes next.
         if plugin.phase == "drag" or plugin.phase == "handle" then
@@ -243,11 +271,27 @@ function FingerTips:wrapHighlight()
     end
 
     local orig_clear = hl.clear
-    hl.clear = function(this, ...)
+    hl.clear = function(this, clear_id, ...)
+        if clear_id then
+            if clear_id ~= this.clear_id then
+                -- A stale delayed clear: KOReader ignores these too, so it
+                -- must not take our bar down either.
+                return true
+            end
+            if plugin.keep_selection and plugin.bar then
+                -- The live delayed clear (0.5 s) that KOReader schedules after
+                -- a lookup or a copy. The action kept the selection on purpose
+                -- and the bar still offers its handles, so keep it until the
+                -- user dismisses it. Invalidate the id the way clear() would,
+                -- but without clearing.
+                this.clear_id = nil
+                return true
+            end
+        end
         plugin.parked_phase = nil
-        plugin:cancelBarRestore()
+        plugin.keep_selection = false
         plugin:hideLoupe()
-        local ret = orig_clear(this, ...)
+        local ret = orig_clear(this, clear_id, ...)
         plugin:closeBar()
         plugin.phase = nil
         plugin.focus = nil
@@ -278,11 +322,23 @@ end
 -- Screen rectangles of the current selection, one per line, top to bottom.
 function FingerTips:getLineBoxes()
     local hl = self.ui.highlight
-    local sel = hl.selected_text
-    if not (hl.hold_pos and sel and sel.sboxes and #sel.sboxes > 0) then
+    local sel = hl and hl.selected_text
+    if not (hl and hl.hold_pos and sel) then
         return nil
     end
     local sboxes = sel.sboxes
+    if (not sboxes or #sboxes == 0)
+            and self.ui.rolling and type(sel.pos0) == "string" and type(sel.pos1) == "string" then
+        -- Some code replaces selected_text with only the text and xpointers
+        -- (Translate does): rebuild the boxes instead of losing the handles.
+        local doc = self.ui.document
+        if doc then
+            local ok, per_line = pcall(doc.getScreenBoxesFromPositions,
+                doc, sel.pos0, sel.pos1, true)
+            if ok and per_line and #per_line > 0 then sboxes = per_line end
+        end
+    end
+    if not (sboxes and #sboxes > 0) then return nil end
     -- A long-pressed word comes with a single box, which for a word that
     -- wraps (Some-|where) covers both lines and the space between: ask
     -- crengine for that word's boxes line by line instead. A word on one
@@ -619,7 +675,6 @@ function FingerTips:showBar()
     local actions = Actions.forBar(hl)
     if #actions == 0 then return false end
     self:closeBar()
-    self:cancelBarRestore()
     self:hideLoupe()
     self.phase = "bar"
     self:update()
@@ -632,7 +687,12 @@ function FingerTips:showBar()
         radius = self.radius,
     }
     self.bar = bar
-    hl.highlight_dialog = bar -- so KOReader's own actions close it when done
+    -- KOReader closes hl.highlight_dialog after an action (with or without
+    -- keeping the selection). Give it this stand-in, so those closes never
+    -- take our bar away: while the action's dialog is on top it gets the
+    -- touches anyway, and our bar is back in charge once it closes.
+    self.dialog_proxy = HighlightDialogProxy:new{ plugin = self }
+    hl.highlight_dialog = self.dialog_proxy
     UIManager:show(bar, "ui", bar.bar_rect)
     return true
 end
@@ -643,128 +703,28 @@ function FingerTips:closeBar()
     end
 end
 
----------------------------------------------------------------------------
--- Bringing the bar back after a dialog
----------------------------------------------------------------------------
-
-local BAR_RESTORE_DELAY = 0.4 -- seconds between checks
-local BAR_RESTORE_TRIES = 3   -- without a dialog seen, give up after this
-
--- Some actions (Dictionary, and lookups like it) close the highlight popup
--- with keep_highlight: KOReader keeps the selection and its hold_pos, so the
--- handles should keep working when the dialog they opened is gone. But our
--- bar was closed, and re-showing it at once would put its fullscreen input
--- layer on top of that dialog. Wait until the reader is on top again, then
--- bring the bar back.
-function FingerTips:coveredByDialog(ignore)
-    local stack = UIManager._window_stack
-    if type(stack) ~= "table" then return nil end
-    local reader_idx
-    for i = 1, #stack do
-        if stack[i].widget == self.ui then reader_idx = i; break end
-    end
-    if not reader_idx then return nil end
-    for i = #stack, reader_idx + 1, -1 do
-        local w = stack[i].widget
-        -- Toasts (notifications) close on the next tap; don't wait for them.
-        if w and w ~= ignore and not w.toast then return true end
-    end
-    return false
+function FingerTips:onDialogProxyClosed()
+    -- KOReader closed the highlight popup. If it kept the selection (actions
+    -- such as Dictionary and Copy pass keep_highlight), the bar is still up
+    -- and the user can go on using the handles: don't let the delayed clear
+    -- take the selection away from them.
+    if self.bar then self.keep_selection = true end
 end
 
-function FingerTips:cancelBarRestore()
-    if self.restore_timer then UIManager:unschedule(self.restore_timer) end
-    self.restore_seen = false
-    self.restore_tries = 0
-end
-
-function FingerTips:scheduleBarRestoreCheck()
-    if not self.restore_timer then
-        self.restore_timer = function() self:tryRestoreBar() end
-    end
-    UIManager:unschedule(self.restore_timer)
-    UIManager:scheduleIn(BAR_RESTORE_DELAY, self.restore_timer)
-end
-
-function FingerTips:tryRestoreBar()
-    local hl = self.ui and self.ui.highlight
-    if not (hl and hl.hold_pos and hl.selected_text and self.ui.view and self.ui.document) then
-        -- The selection went away while we waited: nothing to restore.
-        self:cancelBarRestore()
-        if self.phase == "bar" then
-            self.phase = nil
-            self:update()
-        end
-        return
-    end
-    if self:coveredByDialog(self.bar) then
-        self.restore_seen = true
-        if not self.bar and self.phase ~= "bar" and self.phase ~= "drag" then
-            -- The handles can come back now; the bar itself waits for the
-            -- dialog to go away.
-            self.phase = "bar"
-            self:update()
-        end
-        self:scheduleBarRestoreCheck()
-        return
-    end
-    if not self.restore_seen then
-        -- No dialog ever appeared (Copy keeps the selection for a moment but
-        -- opens none): leave the bar closed like before.
-        self.restore_tries = self.restore_tries - 1
-        if self.restore_tries > 0 then
-            self:scheduleBarRestoreCheck()
-        else
-            self:cancelBarRestore()
-        end
-        return
-    end
-    self:cancelBarRestore()
-    if not (self.enabled and self.show_menu) then
-        -- Turned off while we waited (the menu itself counts as a dialog).
-        self.phase = nil
-        self:update()
-        return
-    end
-    if not self.bar and self.phase == "bar" then
-        local ok, err = pcall(self.showBar, self)
-        if not ok then logger.warn("FingerTips: could not restore the action bar:", err) end
-    end
-end
-
+-- The bar lives exactly as long as the selection: actions that keep the
+-- selection only close our stand-in (see showBar), so their dialogs come and
+-- go while the bar waits underneath. It is closed here when we close it
+-- ourselves (clear, disable, menu off) or the document closes.
 function FingerTips:onBarClosed(bar)
     if self.bar ~= bar then return end
     self.bar = nil
+    self.keep_selection = false
     local hl = self.ui and self.ui.highlight
-    if hl and hl.highlight_dialog == bar then hl.highlight_dialog = nil end
-    if hl and hl.hold_pos and hl.selected_text and self.ui.document then
-        -- The action kept the selection. If it opened a dialog, our bar comes
-        -- back when the dialog closes; see tryRestoreBar.
-        local covered = self:coveredByDialog(bar)
-        if covered then
-            self.restore_seen = true
-            self.restore_tries = BAR_RESTORE_TRIES
-            self.phase = "bar"
-            self:update()
-            self:scheduleBarRestoreCheck()
-        elseif covered == nil then
-            -- Can't tell; keep the old behavior of dropping the overlay.
-            self:hideLoupe()
-            self.phase = nil
-            self:update()
-        else
-            -- No dialog is above us now, but some lookups show theirs just
-            -- after this callback returns: probe for a moment. Meanwhile
-            -- drop the handles as before, so a kept selection doesn't show
-            -- dead ones.
-            self:hideLoupe()
-            self.phase = nil
-            self:update()
-            self.restore_seen = false
-            self.restore_tries = BAR_RESTORE_TRIES
-            self:scheduleBarRestoreCheck()
-        end
-    elseif self.phase == "bar" or self.phase == "handle" then
+    if hl and hl.highlight_dialog == self.dialog_proxy then
+        hl.highlight_dialog = nil
+    end
+    self.dialog_proxy = nil
+    if self.phase == "bar" or self.phase == "handle" then
         self:hideLoupe()
         self.phase = nil
         self:update()
@@ -969,7 +929,6 @@ function FingerTips:addToMainMenu(menu_items)
                     self.enabled = not self.enabled
                     G_reader_settings:saveSetting("fingertips_enabled", self.enabled)
                     if not self.enabled then
-                        self:cancelBarRestore()
                         self:closeBar()
                         self:hideLoupe()
                         self.phase = nil
@@ -990,7 +949,6 @@ function FingerTips:addToMainMenu(menu_items)
                     G_reader_settings:saveSetting("fingertips_menu", self.show_menu)
                     if not self.show_menu then
                         self:closeBar()
-                        self:cancelBarRestore()
                     end
                 end,
             },
