@@ -47,7 +47,7 @@ Long-press a word and, without lifting, drag.
 
 - **Android-style handles** (a round body with a square corner) sit below both ends of the selection. **Drag either handle** to adjust the selection: the handle at the moving end hides while you move it (the magnifier shows the edge when you pause) and comes back as soon as you let go, with the popup. The selection edge stays at the handle rather than under your finger, so the selected line stays visible. The grab area is generous, so a quick, imprecise touch still catches the handle. A lookup opened from the menu (dictionary, translation) leaves the selection and menu in place: its window is on top while it is open, and the handles can be dragged again as soon as it closes. Nothing clears the selection from under your finger; it stays with its handles until you tap elsewhere, as does the text you just copied.
 - A **compact menu** appears on the side where your selection gesture ended — below if you dragged down, above if you dragged up; for a single line, on the side with more room. It has the same buttons as KOReader's own highlight popup, including buttons that other plugins add. (You can turn this off under **Use FingerTips menu** and keep your usual menu.)
-- It shows a few actions at a time. The **›** button shows the next set, and from the last set it wraps around to the first.
+- It shows a few actions at a time. The **›** button shows the next set, and from the last set it wraps around to the first. You can also **swipe left or right on the bar** to page through the sets.
 - **Tap elsewhere** to close the popup and drop the selection, as usual. **Long-press elsewhere** to start a new selection.
 
 ### Settings

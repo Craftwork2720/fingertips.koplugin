@@ -89,7 +89,7 @@ function Bar:nextButton()
         width = self.rows == 1 and Screen:scaleBySize(42) or nil,
         callback = function()
             -- After the button has finished its own tap feedback.
-            UIManager:nextTick(function() self:nextSet() end)
+            UIManager:nextTick(function() self:changeSet(1) end)
         end,
     }
 end
@@ -119,10 +119,12 @@ function Bar:tableRows(set)
     return rows
 end
 
-function Bar:nextSet()
+-- Shows set self.set_index + delta, wrapping around; used by the chevron and
+-- by horizontal swipes on the bar.
+function Bar:changeSet(delta)
     if not self.sets or #self.sets < 2 then return end
     local old = self.bar_rect
-    self.set_index = self.set_index % #self.sets + 1
+    self.set_index = (self.set_index - 1 + delta) % #self.sets + 1
     self:build()
     self:refresh(old:combine(self.bar_rect))
 end
@@ -290,6 +292,16 @@ function Bar:onFtSwipe(_, ges)
         if self.dragging then
             self:moveDrag(ges.end_pos)
             self:endDrag()
+        end
+        return true
+    end
+    -- A horizontal flick on the bar pages through its sets, like paging in
+    -- an Android view: left brings the next set, right the previous one.
+    if ges and self:insideBar(ges.pos) then
+        if ges.direction == "west" then
+            self:changeSet(1)
+        elseif ges.direction == "east" then
+            self:changeSet(-1)
         end
     end
     return true
