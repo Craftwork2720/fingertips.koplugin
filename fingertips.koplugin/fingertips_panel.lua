@@ -256,12 +256,13 @@ function Panel.computeLoupe(focus, line_h, border, radius, rtl)
     }
     local r = math.max(0, math.min(radius, bw / 2, bh / 2))
     local radii = { r, r, r, r }
-    local border_px = math.max(1, border)
+    -- The outlines are built at paint time: computing them here would run on
+    -- every movement, even when the resulting layout is never painted.
     return {
         region = Geom:new{ x = bx, y = by, w = bw, h = bh },
         sx = sx, sy = sy, sw = src_w, sh = src_h,
-        outer = roundedPath(corners, radii, 0),
-        inner = roundedPath(corners, radii, border_px),
+        corners = corners, radii = radii,
+        border = math.max(1, border),
         key = string.format("m%d,%d,%d,%d,%d,%d,%d,%d", bx, by, bw, bh, sx, sy, src_w, src_h),
     }
 end
@@ -394,10 +395,25 @@ local function buildLoupe(bb, x, y, loupe)
     scaleInto(scaled, source, 0, 0, loupe.sw, loupe.sh, w, h, bpp)
     canvas:blitFrom(bb, 0, 0, x + reg.x, y + reg.y, w, h)
 
-    local outer = ffi.new("uint8_t[?]", w * h)
-    local inner = ffi.new("uint8_t[?]", w * h)
-    fillPath(outer, w, h, reg.x, reg.y, loupe.outer)
-    fillPath(inner, w, h, reg.x, reg.y, loupe.inner)
+    local outer = loupe.outer
+    local inner = loupe.inner
+    if not outer then
+        outer = roundedPath(loupe.corners, loupe.radii, 0)
+        inner = roundedPath(loupe.corners, loupe.radii, loupe.border)
+        loupe.outer, loupe.inner = outer, inner
+    end
+    -- The masks only depend on the bubble's geometry, which stays the same
+    -- while the page repaints under a resting magnifier: build them once per
+    -- layout, not on every paint.
+    local outer_mask = loupe.outer_mask
+    local inner_mask = loupe.inner_mask
+    if not outer_mask then
+        outer_mask = ffi.new("uint8_t[?]", w * h)
+        inner_mask = ffi.new("uint8_t[?]", w * h)
+        fillPath(outer_mask, w, h, reg.x, reg.y, outer)
+        fillPath(inner_mask, w, h, reg.x, reg.y, inner)
+        loupe.outer_mask, loupe.inner_mask = outer_mask, inner_mask
+    end
 
     local sstride, cstride = tonumber(scaled.stride), tonumber(canvas.stride)
     if bpp == 4 then
@@ -411,9 +427,9 @@ local function buildLoupe(bb, x, y, loupe)
             local mo = row * w
             for col = 0, w - 1 do
                 local m = mo + col
-                if inner[m] == 1 then
+                if inner_mask[m] == 1 then
                     cpx[co + col] = spx[so + col]
-                elseif outer[m] == 1 then
+                elseif outer_mask[m] == 1 then
                     cpx[co + col] = black
                 end
             end
@@ -427,9 +443,9 @@ local function buildLoupe(bb, x, y, loupe)
             local mo = row * w
             for col = 0, w - 1 do
                 local m = mo + col
-                if inner[m] == 1 then
+                if inner_mask[m] == 1 then
                     cpx[co + col] = spx[so + col]
-                elseif outer[m] == 1 then
+                elseif outer_mask[m] == 1 then
                     cpx[co + col] = 0
                 end
             end
@@ -444,10 +460,10 @@ local function buildLoupe(bb, x, y, loupe)
             local mo = row * w
             for col = 0, w - 1 do
                 local m = mo + col
-                if inner[m] == 1 then
+                if inner_mask[m] == 1 then
                     local di, si = co + col * bpp, so + col * bpp
                     for k = 0, bpp - 1 do cpx[di + k] = spx[si + k] end
-                elseif outer[m] == 1 then
+                elseif outer_mask[m] == 1 then
                     local di = co + col * bpp
                     for k = 0, bpp - 1 do cpx[di + k] = black[k] end
                 end

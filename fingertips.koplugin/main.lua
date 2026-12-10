@@ -4,13 +4,15 @@ FingerTips
 While you hold and drag to select text, your fingertip covers the words you
 are selecting. FingerTips:
 
-  * shows a magnifier near the selection for the whole gesture; it does not
-    chase the finger, but catches up when you pause (a live, moving zoom is
-    unreadable on e-ink);
+  * shows a magnifier near the selection for the whole gesture; it follows
+    the finger on every movement on fast screens, a few times a second on
+    e-ink, or catches up when you pause, as chosen in the menu;
   * selects whole words, snapping the end to word boundaries as you drag,
     and lets either end cross the other;
   * shows Android-style handles at both ends once you lift your finger;
-    while you drag one, it steps aside;
+    while you drag one, it steps aside. The handles stay usable through a
+    dialog opened from the bar (dictionary, translation) while the selection
+    survives;
   * when you lift your finger, replaces KOReader's highlight popup with a
     compact action bar above the selection, built from that same popup's
     buttons, in the order you choose, a set at a time (More shows the next
@@ -30,6 +32,7 @@ How it hooks in:
 
 local Device = require("device")
 local Geom = require("ui/geometry")
+local BD = require("ui/bidi")
 local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
@@ -70,13 +73,20 @@ local function placeMenuAfterProfiles()
     end
 end
 
--- KOReader's own across-pages selection triggers in the screen corners
--- (1/8th of the width and height), with mirrored layouts handled inside
--- KOReader; checking all four is enough to leave those points alone.
-local function inCorner(pos)
+-- KOReader's across-pages selection triggers in a corner: the top one for the
+-- previous page, the bottom one for the next, each mirrored with the UI and
+-- with inverse reading order. Test exactly those two, as ReaderHighlight
+-- does; treating every corner as one parks the overlay for no reason.
+local function inCorner(pos, view)
     local sw, sh = Screen:getWidth(), Screen:getHeight()
-    return (pos.y < sh / 8 or pos.y > sh * 7 / 8)
-        and (pos.x < sw / 8 or pos.x > sw * 7 / 8)
+    local mirrored = BD.mirroredUILayout()
+    if view and view.inverse_reading_order then mirrored = not mirrored end
+    if mirrored then
+        return (pos.y < sh / 8 and pos.x > sw * 7 / 8)
+            or (pos.y > sh * 7 / 8 and pos.x < sw / 8)
+    end
+    return (pos.y < sh / 8 and pos.x < sw / 8)
+        or (pos.y > sh * 7 / 8 and pos.x > sw * 7 / 8)
 end
 
 -- Outline thickness and corner radius. The outline uses KOReader's own
@@ -135,13 +145,19 @@ function FingerTips:init()
     self.loupe_timer = nil
     self.loupe_pending = false -- a live-mode refresh is already scheduled
     self.loupe_focus = nil -- the point the pane shows and sits at
+    self.line_h = nil -- average line height of the last selection (heuristics)
     -- nil: nothing shown; "drag": selecting (magnifier + handles);
     -- "bar": action bar shown (handles); "handle": dragging a handle
     -- (magnifier + handles)
     self.phase = nil
+    self.parked_phase = nil -- phase set aside while KOReader scrolls pages
+    self.drag_which = nil   -- the handle being dragged
     self.layout = nil -- what to draw
     self.key = nil    -- fingerprint of the layout, to skip redundant refreshes
     self.bar = nil
+    self.restore_timer = nil -- re-shows the bar after a dialog took it
+    self.restore_seen = false -- a dialog has been covering the page
+    self.restore_tries = 0
     self.handle_dx = 0     -- sideways offset while a handle is dragged
     self.handle_dy = 0     -- vertical offset: the edge stays off the finger
     placeMenuAfterProfiles()
@@ -153,19 +169,32 @@ function FingerTips:onReaderReady()
     self:wrapHighlight()
 end
 
+-- The reader is closing (book switch or exit): drop timers and the bar
+-- before the document goes away. Received as a module event from ReaderUI.
+function FingerTips:onCloseDocument()
+    self:closeBar()
+    self:cancelBarRestore()
+    self:hideLoupe()
+    self.phase = nil
+    self.parked_phase = nil
+    self.drag_which = nil
+    self.layout = nil
+    self.key = nil
+end
+
 function FingerTips:wrapHighlight()
     local hl = self.ui.highlight
     if not hl or hl._fingertips_wrapped then return end
     hl._fingertips_wrapped = true
     local plugin = self
-    local saved_phase = nil
 
     -- Wrapping the instance (not the class) keeps this local to the open
     -- book, and the touch zones call hl:onHold() etc., so they reach us.
     local orig_onHold = hl.onHold
     hl.onHold = function(this, arg, ges, ...)
         local ret = orig_onHold(this, arg, ges, ...)
-        saved_phase = nil
+        plugin.parked_phase = nil
+        plugin:cancelBarRestore()
         if plugin.enabled and ges and ges.pos and not ges.from_keyselection then
             plugin.focus = { x = ges.pos.x, y = ges.pos.y }
             plugin.handle_dx = 0
@@ -196,29 +225,13 @@ function FingerTips:wrapHighlight()
                 or ges.from_keyselection then
             return orig_onHoldPan(this, arg, ges, ...)
         end
-        if this.allow_corner_scroll and this.allow_hold_pan_corner_scroll
-                and inCorner(ges.pos) then
-            -- KOReader is about to scroll to the next/previous page and
-            -- leaves the selection boxes stale meanwhile: take our overlay
-            -- out of the way until the finger leaves the corner.
-            if plugin.phase then
-                saved_phase = saved_phase or plugin.phase
-                plugin:hideLoupe()
-                plugin.phase = nil
-                plugin:update()
-            end
-            return plugin._doPan({ ges = "hold_pan", pos = ges.pos })
-        end
-        if saved_phase then
-            plugin.phase = saved_phase
-            saved_phase = nil
-        end
         return plugin:panTo(ges.pos)
     end
 
     local orig_onHoldRelease = hl.onHoldRelease
     hl.onHoldRelease = function(this, ...)
-        saved_phase = nil
+        plugin.parked_phase = nil
+        plugin:cancelBarRestore()
         plugin:hideLoupe()
         -- Finger lifted: drop the magnifier before whatever comes next.
         if plugin.phase == "drag" or plugin.phase == "handle" then
@@ -231,12 +244,14 @@ function FingerTips:wrapHighlight()
 
     local orig_clear = hl.clear
     hl.clear = function(this, ...)
-        saved_phase = nil
+        plugin.parked_phase = nil
+        plugin:cancelBarRestore()
         plugin:hideLoupe()
         local ret = orig_clear(this, ...)
         plugin:closeBar()
         plugin.phase = nil
         plugin.focus = nil
+        plugin.line_h = nil
         plugin:update()
         return ret
     end
@@ -270,8 +285,11 @@ function FingerTips:getLineBoxes()
     local sboxes = sel.sboxes
     -- A long-pressed word comes with a single box, which for a word that
     -- wraps (Some-|where) covers both lines and the space between: ask
-    -- crengine for that word's boxes line by line instead.
-    if #sboxes == 1 and self.ui.rolling and type(sel.pos0) == "string" and type(sel.pos1) == "string" then
+    -- crengine for that word's boxes line by line instead. A word on one
+    -- line needs no extra query; its box is about one line high.
+    if #sboxes == 1 and self.ui.rolling
+            and type(sel.pos0) == "string" and type(sel.pos1) == "string"
+            and self:boxLooksWrapped(sboxes[1]) then
         local doc = self.ui.document
         local ok, per_line = pcall(doc.getScreenBoxesFromPositions, doc, sel.pos0, sel.pos1, true)
         if ok and per_line and #per_line > 0 then sboxes = per_line end
@@ -304,7 +322,17 @@ function FingerTips:getLineBoxes()
             table.insert(lines, b)
         end
     end
+    -- Keep a typical line height around: snapToWord and the wrapped-word
+    -- check above use it to avoid an extra crengine query per movement.
+    self.line_h = Panel.averageLineHeight(lines)
     return lines
+end
+
+-- A box noticeably taller than one line means the word wraps onto the next
+-- line (crengine then returns a single box covering both). Until a line
+-- height is known, assume it might: that costs one extra query per gesture.
+function FingerTips:boxLooksWrapped(box)
+    return box ~= nil and (self.line_h == nil or box.h > self.line_h * 1.5)
 end
 
 -- Anchor the selection at the start of the long-pressed word, the way
@@ -343,14 +371,9 @@ function FingerTips:snapToWord(pos)
         return pos
     end
     local hl = self.ui.highlight
-    -- KOReader selects across pages by dragging into a corner; that needs
-    -- the finger's real point, not a word edge, or it can't detect it.
-    if hl and hl.allow_corner_scroll and inCorner(pos) then
-        return pos
-    end
-    -- In the page margins, leave the point alone too: crengine then stops
-    -- at the end/start of the line, as it does without the plugin, instead
-    -- of snapping to a word on the next line.
+    -- In the page margins, leave the point alone: crengine then stops at the
+    -- end/start of the line, as it does without the plugin, instead of
+    -- snapping to a word on the next line.
     local doc = self.ui.document
     if type(doc.getPageMargins) == "function" then
         local ok, m = pcall(doc.getPageMargins, doc)
@@ -377,8 +400,10 @@ function FingerTips:snapToWord(pos)
     -- its midpoint falls in the gutter between them, where KOReader can't
     -- resolve a position. Use the real segment on the end line instead: the
     -- last one when extending forward, the first when extending backward.
+    -- Skip the extra query for ordinary one-line words.
     local use = box
-    if type(word.pos0) == "string" and type(word.pos1) == "string" then
+    if self:boxLooksWrapped(box)
+            and type(word.pos0) == "string" and type(word.pos1) == "string" then
         local ok_seg, segs = pcall(doc.getScreenBoxesFromPositions,
             doc, word.pos0, word.pos1, true)
         if ok_seg and type(segs) == "table" and #segs > 0 then
@@ -486,9 +511,41 @@ function FingerTips:setLoupeTiming(kind, seconds)
     self.loupe_pending = false
 end
 
--- Hands a snapped point to KOReader; the magnifier catches up according to
--- the follow mode.
-function FingerTips:panTo(pos)
+-- KOReader scrolls across pages when a drag reaches the corner it uses for
+-- that; while it does, its selection boxes are stale, so take our overlay
+-- out of the way and hand it the raw finger point.
+function FingerTips:parkForCornerScroll()
+    if not self.phase then return end
+    self.parked_phase = self.parked_phase or self.phase
+    self:hideLoupe()
+    self.phase = nil
+    self:update()
+end
+
+function FingerTips:unparkAfterCornerScroll()
+    if not self.parked_phase then return end
+    self.phase = self.parked_phase
+    self.parked_phase = nil
+end
+
+-- Hands a point to KOReader; the magnifier catches up according to the
+-- follow mode. Both the first selection and handle drags come through here,
+-- so across-page corner scrolling is handled the same in both. Handles drag
+-- the selection edge with an offset, so their corner is the finger's, not
+-- the shifted edge's: corner_pos.
+function FingerTips:panTo(pos, corner_pos)
+    if not pos then return end
+    local hl = self.ui.highlight
+    local check = corner_pos or pos
+    if hl and hl.allow_corner_scroll and hl.allow_hold_pan_corner_scroll
+            and inCorner(check, self.ui.view) then
+        self:parkForCornerScroll()
+        local ret
+        if self._doPan then ret = self._doPan({ ges = "hold_pan", pos = check }) end
+        self:update()
+        return ret
+    end
+    self:unparkAfterCornerScroll()
     local snapped = self:snapToWord(pos)
     local changed = not self.focus
         or self.focus.x ~= snapped.x or self.focus.y ~= snapped.y
@@ -520,20 +577,10 @@ function FingerTips:update()
             local magnify = self.phase == "drag" or self.phase == "handle"
             -- The handles only show once a selection exists (phase "bar").
             -- While the first selection is dragged there are none; while a
-            -- handle is dragged, just the one at the moving end hides and
-            -- the fixed end's stays. On release both come back at once.
-            local hide_handle
-            if self.phase == "handle" and self.focus then
-                if #lines == 1 then
-                    local start_x = lines[1].x
-                    local stop_x = lines[1].x + lines[1].w
-                    hide_handle = math.abs(self.focus.x - start_x)
-                        <= math.abs(self.focus.x - stop_x) and "start" or "stop"
-                else
-                    local mid = (lines[1].y + lines[#lines].y + lines[#lines].h) / 2
-                    hide_handle = self.focus.y >= mid and "stop" or "start"
-                end
-            end
+            -- handle is dragged, the one being moved hides (beginHandleDrag
+            -- recorded which) and the fixed end's stays. On release both
+            -- come back at once.
+            local hide_handle = self.phase == "handle" and self.drag_which or nil
             layout = Panel.computeLayout(lines, {
                 border = self.border,
                 radius = self.radius,
@@ -572,6 +619,7 @@ function FingerTips:showBar()
     local actions = Actions.forBar(hl)
     if #actions == 0 then return false end
     self:closeBar()
+    self:cancelBarRestore()
     self:hideLoupe()
     self.phase = "bar"
     self:update()
@@ -595,12 +643,128 @@ function FingerTips:closeBar()
     end
 end
 
+---------------------------------------------------------------------------
+-- Bringing the bar back after a dialog
+---------------------------------------------------------------------------
+
+local BAR_RESTORE_DELAY = 0.4 -- seconds between checks
+local BAR_RESTORE_TRIES = 3   -- without a dialog seen, give up after this
+
+-- Some actions (Dictionary, and lookups like it) close the highlight popup
+-- with keep_highlight: KOReader keeps the selection and its hold_pos, so the
+-- handles should keep working when the dialog they opened is gone. But our
+-- bar was closed, and re-showing it at once would put its fullscreen input
+-- layer on top of that dialog. Wait until the reader is on top again, then
+-- bring the bar back.
+function FingerTips:coveredByDialog(ignore)
+    local stack = UIManager._window_stack
+    if type(stack) ~= "table" then return nil end
+    local reader_idx
+    for i = 1, #stack do
+        if stack[i].widget == self.ui then reader_idx = i; break end
+    end
+    if not reader_idx then return nil end
+    for i = #stack, reader_idx + 1, -1 do
+        local w = stack[i].widget
+        -- Toasts (notifications) close on the next tap; don't wait for them.
+        if w and w ~= ignore and not w.toast then return true end
+    end
+    return false
+end
+
+function FingerTips:cancelBarRestore()
+    if self.restore_timer then UIManager:unschedule(self.restore_timer) end
+    self.restore_seen = false
+    self.restore_tries = 0
+end
+
+function FingerTips:scheduleBarRestoreCheck()
+    if not self.restore_timer then
+        self.restore_timer = function() self:tryRestoreBar() end
+    end
+    UIManager:unschedule(self.restore_timer)
+    UIManager:scheduleIn(BAR_RESTORE_DELAY, self.restore_timer)
+end
+
+function FingerTips:tryRestoreBar()
+    local hl = self.ui and self.ui.highlight
+    if not (hl and hl.hold_pos and hl.selected_text and self.ui.view and self.ui.document) then
+        -- The selection went away while we waited: nothing to restore.
+        self:cancelBarRestore()
+        if self.phase == "bar" then
+            self.phase = nil
+            self:update()
+        end
+        return
+    end
+    if self:coveredByDialog(self.bar) then
+        self.restore_seen = true
+        if not self.bar and self.phase ~= "bar" and self.phase ~= "drag" then
+            -- The handles can come back now; the bar itself waits for the
+            -- dialog to go away.
+            self.phase = "bar"
+            self:update()
+        end
+        self:scheduleBarRestoreCheck()
+        return
+    end
+    if not self.restore_seen then
+        -- No dialog ever appeared (Copy keeps the selection for a moment but
+        -- opens none): leave the bar closed like before.
+        self.restore_tries = self.restore_tries - 1
+        if self.restore_tries > 0 then
+            self:scheduleBarRestoreCheck()
+        else
+            self:cancelBarRestore()
+        end
+        return
+    end
+    self:cancelBarRestore()
+    if not (self.enabled and self.show_menu) then
+        -- Turned off while we waited (the menu itself counts as a dialog).
+        self.phase = nil
+        self:update()
+        return
+    end
+    if not self.bar and self.phase == "bar" then
+        local ok, err = pcall(self.showBar, self)
+        if not ok then logger.warn("FingerTips: could not restore the action bar:", err) end
+    end
+end
+
 function FingerTips:onBarClosed(bar)
     if self.bar ~= bar then return end
     self.bar = nil
-    local hl = self.ui.highlight
-    if hl.highlight_dialog == bar then hl.highlight_dialog = nil end
-    if self.phase == "bar" or self.phase == "handle" then
+    local hl = self.ui and self.ui.highlight
+    if hl and hl.highlight_dialog == bar then hl.highlight_dialog = nil end
+    if hl and hl.hold_pos and hl.selected_text and self.ui.document then
+        -- The action kept the selection. If it opened a dialog, our bar comes
+        -- back when the dialog closes; see tryRestoreBar.
+        local covered = self:coveredByDialog(bar)
+        if covered then
+            self.restore_seen = true
+            self.restore_tries = BAR_RESTORE_TRIES
+            self.phase = "bar"
+            self:update()
+            self:scheduleBarRestoreCheck()
+        elseif covered == nil then
+            -- Can't tell; keep the old behavior of dropping the overlay.
+            self:hideLoupe()
+            self.phase = nil
+            self:update()
+        else
+            -- No dialog is above us now, but some lookups show theirs just
+            -- after this callback returns: probe for a moment. Meanwhile
+            -- drop the handles as before, so a kept selection doesn't show
+            -- dead ones.
+            self:hideLoupe()
+            self.phase = nil
+            self:update()
+            self.restore_seen = false
+            self.restore_tries = BAR_RESTORE_TRIES
+            self:scheduleBarRestoreCheck()
+        end
+    elseif self.phase == "bar" or self.phase == "handle" then
         self:hideLoupe()
         self.phase = nil
         self:update()
@@ -671,7 +835,9 @@ function FingerTips:handleAt(pos)
     local hg = layout.handles
     local lines = self:getLineBoxes()
     if not lines then return nil end
-    local reach = math.max(Screen:scaleBySize(14), hg.r)
+    -- A generous reach: a quick, imprecise grab should still catch the
+    -- handle instead of falling through to the page.
+    local reach = math.max(Screen:scaleBySize(18), hg.r)
     local best, best_d
     for _, which in ipairs({ "start", "stop" }) do
         local hd = hg[which]
@@ -691,10 +857,11 @@ end
 
 -- Dragging one handle means the other end stays put: make that end the
 -- point KOReader extends the selection from, as if the hold started there.
+-- Returns false when there is no selection to work with.
 function FingerTips:beginHandleDrag(which)
     local hl = self.ui.highlight
     local lines = self:getLineBoxes()
-    if not lines then return end
+    if not lines then return false end
     local ax, ay, fx, fy
     if which == "stop" then
         local l = lines[1]
@@ -710,6 +877,9 @@ function FingerTips:beginHandleDrag(which)
     local anchor = self.ui.view:screenToPageTransform(
         Geom:new{ x = math.floor(ax), y = math.floor(ay), w = 0, h = 0 })
     if anchor then hl.hold_pos = anchor end
+    -- Remember which one moved: update() hides exactly that handle, however
+    -- wildly focus jumps during a fast drag.
+    self.drag_which = which
     -- The magnifier comes back on the end being dragged, below it.
     self.focus = { x = fx, y = fy }
     self.handle_dx = 0
@@ -717,6 +887,7 @@ function FingerTips:beginHandleDrag(which)
     self.phase = "handle"
     self:showLoupeNow() -- the finger just landed on the handle
     self:update()
+    return true
 end
 
 function FingerTips:moveHandle(pos, dx, dy)
@@ -725,12 +896,13 @@ function FingerTips:moveHandle(pos, dx, dy)
     self.handle_dy = dy or 0
     -- The handle keeps the offset it was grabbed with, like Android: the
     -- selection edge stays at the handle, off the finger, so the finger
-    -- doesn't cover the text being selected.
+    -- doesn't cover the text being selected. The finger's own point is what
+    -- decides whether this drag reaches a corner for across-page scrolling.
     self:panTo(Geom:new{
         x = pos.x + self.handle_dx,
         y = pos.y + self.handle_dy,
         w = 0, h = 0,
-    })
+    }, pos)
 end
 
 function FingerTips:endHandleDrag()
@@ -739,6 +911,8 @@ function FingerTips:endHandleDrag()
     local hl = self.ui.highlight
     if hl._resetHoldTimer then pcall(hl._resetHoldTimer, hl, true) end
     self:hideLoupe()
+    self.parked_phase = nil
+    self.drag_which = nil
     self.phase = "bar"
     self.focus = nil
     self:update()
@@ -795,9 +969,12 @@ function FingerTips:addToMainMenu(menu_items)
                     self.enabled = not self.enabled
                     G_reader_settings:saveSetting("fingertips_enabled", self.enabled)
                     if not self.enabled then
+                        self:cancelBarRestore()
                         self:closeBar()
                         self:hideLoupe()
                         self.phase = nil
+                        self.parked_phase = nil
+                        self.drag_which = nil
                         self:update()
                     end
                 end,
@@ -813,6 +990,7 @@ function FingerTips:addToMainMenu(menu_items)
                     G_reader_settings:saveSetting("fingertips_menu", self.show_menu)
                     if not self.show_menu then
                         self:closeBar()
+                        self:cancelBarRestore()
                     end
                 end,
             },

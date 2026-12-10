@@ -197,10 +197,13 @@ end
 ---------------------------------------------------------------------------
 
 function Bar:startDrag(grab)
+    -- Only hide the bar (and the page under it needs a redraw) once the
+    -- plugin has a selection to drag; otherwise the bar would vanish with
+    -- nothing taking its place.
+    if not self.plugin:beginHandleDrag(grab.which) then return end
     self.dragging = grab
     self.visible = false
     self:refresh(self.bar_rect)
-    self.plugin:beginHandleDrag(grab.which)
 end
 
 function Bar:moveDrag(pos)
@@ -241,6 +244,7 @@ function Bar:onFtPan(_, ges)
         local grab = self.grab or self.plugin:handleAt(ges.start_pos or ges.pos)
         if not grab then return true end
         self:startDrag(grab)
+        if not self.dragging then return true end
     end
     self:moveDrag(ges.pos)
     return true
@@ -255,12 +259,22 @@ function Bar:onFtPanRelease(_, ges)
 end
 
 function Bar:onFtSwipe(_, ges)
-    -- A quick flick on a handle: move it straight to where it ended.
+    -- A quick flick on a handle ends the gesture as a swipe, possibly after
+    -- some pan events already started the drag. Finish that drag at the lift
+    -- point; do not require the end point to land on the handle, or a fast
+    -- flick would leave the drag (and the hidden bar) stuck.
+    if self.dragging then
+        if ges and ges.end_pos then self:moveDrag(ges.end_pos) end
+        self:endDrag()
+        return true
+    end
     local grab = self.plugin:handleAt(ges.pos)
     if grab and ges.end_pos then
         self:startDrag(grab)
-        self:moveDrag(ges.end_pos)
-        self:endDrag()
+        if self.dragging then
+            self:moveDrag(ges.end_pos)
+            self:endDrag()
+        end
     end
     return true
 end
