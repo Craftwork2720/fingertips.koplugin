@@ -172,6 +172,7 @@ function FingerTips:init()
     self.bar = nil
     self.dialog_proxy = nil -- what hl.highlight_dialog points at while the bar is up
     self.keep_selection = false -- an action kept the selection on purpose
+    self.end_pos = nil -- where the selection gesture last ended (for "auto")
     self.handle_dx = 0     -- sideways offset while a handle is dragged
     self.handle_dy = 0     -- vertical offset: the edge stays off the finger
     placeMenuAfterProfiles()
@@ -210,6 +211,7 @@ function FingerTips:wrapHighlight()
         plugin.keep_selection = false
         if plugin.enabled and ges and ges.pos and not ges.from_keyselection then
             plugin.focus = { x = ges.pos.x, y = ges.pos.y }
+            plugin.end_pos = { x = ges.pos.x, y = ges.pos.y }
             plugin.handle_dx = 0
             plugin.handle_dy = 0
             if this.hold_pos and this.selected_text then
@@ -606,6 +608,7 @@ function FingerTips:panTo(pos, corner_pos)
     local changed = not self.focus
         or self.focus.x ~= snapped.x or self.focus.y ~= snapped.y
     self.focus = { x = snapped.x, y = snapped.y }
+    self.end_pos = { x = snapped.x, y = snapped.y } -- the moving end, for "auto"
     if changed then
         self:scheduleLoupe()
     end
@@ -731,8 +734,11 @@ function FingerTips:onBarClosed(bar)
     end
 end
 
--- Where the bar goes: above the selection, clear of the handles; below it
--- if there's no room above; centred over it, kept on screen.
+-- Where the bar goes: on the side where the selection gesture ended (below
+-- when the finger dragged down, above when it dragged up), near the finger;
+-- a single-line selection has no such side, so it takes the roomier one.
+-- Either way it stays clear of the handles, centred over the selection and on
+-- screen.
 function FingerTips:barPosition(w, h)
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     local margin = Screen:scaleBySize(6)
@@ -752,15 +758,34 @@ function FingerTips:barPosition(w, h)
         left = math.min(left, l.x)
         right = math.max(right, l.x + l.w)
     end
-    local y
-    if top - gap_above - h >= 0 then
-        y = top - gap_above - h
-    elseif bottom + gap_below + h <= sh then
-        y = bottom + gap_below
-    elseif top > sh - bottom then
-        y = 0
+    local above_y = top - gap_above - h
+    local below_y = bottom + gap_below
+    local above_fits = above_y >= 0
+    local below_fits = below_y + h <= sh
+    local function fallback_y()
+        -- Neither side has room: hug the top or bottom, whichever is farther
+        -- from the selection.
+        return top > sh - bottom and 0 or sh - h
+    end
+    local prefer_above
+    if #lines > 1 and self.end_pos then
+        -- The moving end is at the first or last selected line: put the bar
+        -- on that side, near the finger.
+        local mid = (top + bottom) / 2
+        prefer_above = self.end_pos.y < mid
     else
-        y = sh - h
+        -- One line, or no recorded end: use the roomier side.
+        prefer_above = (top - gap_above) >= (sh - bottom - gap_below)
+    end
+    local y
+    if prefer_above then
+        if above_fits then y = above_y
+        elseif below_fits then y = below_y
+        else y = fallback_y() end
+    else
+        if below_fits then y = below_y
+        elseif above_fits then y = above_y
+        else y = fallback_y() end
     end
     local x = math.floor((left + right - w) / 2)
     x = math.max(margin, math.min(sw - margin - w, x))
@@ -842,6 +867,7 @@ function FingerTips:beginHandleDrag(which)
     self.drag_which = which
     -- The magnifier comes back on the end being dragged, below it.
     self.focus = { x = fx, y = fy }
+    self.end_pos = { x = fx, y = fy } -- the end in use, for "auto"
     self.handle_dx = 0
     self.handle_dy = 0
     self.phase = "handle"
