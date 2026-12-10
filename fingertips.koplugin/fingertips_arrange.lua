@@ -2,10 +2,10 @@
 FingerTips: the "Action bar" settings screen.
 
 Lists every action of KOReader's highlight popup, grouped the way the bar
-will show them (first set, then what More brings up, ...), followed by the
-ones left off the bar. Tap an action to pick it, then Move up / Move down;
-tap its box to put it on the bar or take it off. Rows per set: one row
-(three actions and More) or two rows (seven and More).
+will show them (first set, then what the chevron brings up, ...), followed
+by the ones left off the bar. Tap an action to pick it, then Move up / Move
+down; tap its box to put it on the bar or take it off. Rows per set: one
+row (three actions and the chevron) or two rows (seven and the chevron).
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -69,16 +69,16 @@ end
 -- The list as it will be drawn: headings and actions, in order.
 function Arrange:entries()
     local list = {}
-    local per, need_more = Actions.perSet(self.rows, #self.shown)
+    local per, need_next = Actions.perSet(self.rows, #self.shown)
     for i, id in ipairs(self.shown) do
         if (i - 1) % per == 0 then
             local k = math.floor((i - 1) / per) + 1
             local name
-            if not need_more then
+            if not need_next then
                 name = _("In the popup")
             else
                 name = SET_NAMES[k] or T(_("Set %1"), k)
-                if k > 1 then name = T(_("%1, after More"), name) end
+                if k > 1 then name = T(_("%1, after the chevron"), name) end
             end
             table.insert(list, { heading = name })
         end

@@ -8,7 +8,7 @@ A KOReader plugin that makes selecting text work more like it does on a phone. W
 - The selection **snaps to whole words**, like Android's, and either end can be dragged past the other.
 - **Android-style handles** at both ends let you adjust the selection after you lift your finger.
 - Dragging to the **next or previous page** stays KOReader's own: drag into the corner, as usual.
-- KOReader's highlight popup is replaced by a **compact menu** that sits above the selection instead of on top of it, with the actions you choose — or you can turn that off and keep the highlight menu you already use.
+- KOReader's highlight popup is replaced by a **compact menu** that sits clear of the selection instead of on top of it, with the actions you choose — or you can turn that off and keep the highlight menu you already use.
 
 | Without FingerTips | With FingerTips |
 |:---:|:---:|
@@ -47,7 +47,7 @@ Long-press a word and, without lifting, drag.
 
 - **Android-style handles** (a round body with a square corner) sit below both ends of the selection. **Drag either handle** to adjust the selection: the handle at the moving end hides while you move it (the magnifier shows the edge when you pause) and comes back as soon as you let go, with the popup. The selection edge stays at the handle rather than under your finger, so the selected line stays visible. The grab area is generous, so a quick, imprecise touch still catches the handle. A lookup opened from the menu (dictionary, translation) leaves the selection and menu in place: its window is on top while it is open, and the handles can be dragged again as soon as it closes. Nothing clears the selection from under your finger; it stays with its handles until you tap elsewhere, as does the text you just copied.
 - A **compact menu** appears on the side where your selection gesture ended — below if you dragged down, above if you dragged up; for a single line, on the side with more room. It has the same buttons as KOReader's own highlight popup, including buttons that other plugins add. (You can turn this off under **Use FingerTips menu** and keep your usual menu.)
-- It shows a few actions at a time. **More** shows the next set, and wraps around to the first set.
+- It shows a few actions at a time. The **›** button shows the next set, and from the last set it wraps around to the first.
 - **Tap elsewhere** to close the popup and drop the selection, as usual. **Long-press elsewhere** to start a new selection.
 
 ### Settings
@@ -55,13 +55,13 @@ Long-press a word and, without lifting, drag.
 Top menu → Tools tab (wrench icon) → FingerTips (just below Profiles). These settings are shown while you're reading a book (not on the home screen), because that's where they apply:
 
 - **FingerTips on**: the main on/off switch. When it's off, selecting text works exactly as it does without the plugin.
-- **Use FingerTips menu**: keep this on to use FingerTips' compact menu above the selection. Turn it off if you'd rather keep the highlight menu you already use: KOReader's own, or another plugin's. FingerTips still works for selecting text, but when you lift your finger your usual menu appears.
+- **Use FingerTips menu**: keep this on to use FingerTips' compact menu near the selection. Turn it off if you'd rather keep the highlight menu you already use: KOReader's own, or another plugin's. FingerTips still works for selecting text, but when you lift your finger your usual menu appears.
 - **Magnifier**: keep this on for the zoomed preview while you select. Turn it off to leave it out; selecting and the handles work the same.
 - **Magnifier follow**: **Live** (default) makes the magnifier follow your finger while you drag, moving a few times a second. **On pause** keeps it where it is and moves it to the selection end when your finger rests — the calmest on e-ink.
   - **Pause before catching up** (On pause): how long your finger has to rest first: 0.3 s, 0.5 s, or 1 s.
   - **Live refresh rate** (Live): **Every movement** on a fast screen, or 5, 3, or 2 times per second. The default is **every movement** on phones, tablets and desktops, and **2 per second** on e-ink; fewer refreshes mean less ghosting on e-ink but a laggier strip.
 - **Customize menu**: choose which actions appear and in what order. (Available while you're reading a book, when **Use FingerTips menu** is on.)
-  - **One row per set** shows 3 actions plus More; **Two rows per set** shows 7 plus More.
+  - **One row per set** shows 3 actions plus the **›** button; **Two rows per set** shows 7 plus **›**.
   - You can move your most-used actions to the first set for easy access. Tap an action to pick it, then use **Move up** and **Move down**. Tap its box to put it in the menu or take it out entirely.
   - The list is grouped the way the menu shows it: first set, second set, and so on. Actions you've taken off are listed last.
 

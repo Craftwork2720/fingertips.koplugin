@@ -113,7 +113,7 @@ function Actions.setRows(rows)
 end
 
 -- How many actions each set holds, given how many there are in all: with
--- room for everything, one set; otherwise every set saves a spot for More.
+-- room for everything, one set; otherwise one slot is kept for the chevron.
 function Actions.perSet(rows, count)
     local slots = rows * 4
     if count <= slots then return slots, false end
@@ -140,7 +140,5 @@ function Actions.forBar(hl)
     end
     return list
 end
-
-Actions.MORE = _("More")
 
 return Actions

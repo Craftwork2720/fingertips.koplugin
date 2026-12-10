@@ -1,9 +1,11 @@
 --[[
 FingerTips: the action bar shown after you lift your finger.
 
-It sits above the selection (below it when there's no room), never over it.
-It shows one set of actions at a time; More swaps in the next set, and from
-the last set it wraps around to the first.
+It sits on the side where the selection gesture ended, clear of the
+selection. It shows one set of actions at a time; the chevron (›) shows the
+next set, and from the last set it wraps around to the first. The chevron
+gets a narrow cell of its own, so the actions' text has the rest of the
+width.
 
 The bar is shown as a transparent full-screen layer so it also sees touches
 outside itself: dragging a handle adjusts the selection (the bar hides and
@@ -56,11 +58,12 @@ function Bar:init()
     self:build()
 end
 
--- Splits the actions into sets; every set but a lone one ends with More.
+-- Splits the actions into sets. When they don't all fit, every set ends
+-- with the chevron that brings up the next one.
 function Bar:makeSets()
     local n = #self.actions
-    local per, need_more = Actions.perSet(self.rows, n)
-    self.cols = need_more and 4 or math.max(1, math.min(4, n))
+    local per, need_next = Actions.perSet(self.rows, n)
+    self.cols = need_next and 4 or math.max(1, math.min(4, n))
     self.sets = {}
     local i = 1
     while i <= n do
@@ -69,21 +72,30 @@ function Bar:makeSets()
             table.insert(set, self.actions[j].button)
         end
         i = i + per
-        if need_more then
-            table.insert(set, {
-                text = Actions.MORE,
-                callback = function()
-                    -- After the button has finished its own tap feedback.
-                    UIManager:nextTick(function() self:nextSet() end)
-                end,
-            })
-        end
+        if need_next then table.insert(set, self:nextButton()) end
         table.insert(self.sets, set)
     end
 end
 
--- The rows of buttons for one set, padded with blank cells so every set
--- has the same layout and More is always in the last cell.
+-- The chevron that shows the next set. With one row it gets a narrow
+-- fixed-width cell, so the action buttons keep the rest of the bar; a full
+-- cell would take space away from long labels. With two rows a full cell
+-- keeps the grid's columns aligned.
+function Bar:nextButton()
+    return {
+        text = "›",
+        font_size = 22,
+        font_bold = false,
+        width = self.rows == 1 and Screen:scaleBySize(42) or nil,
+        callback = function()
+            -- After the button has finished its own tap feedback.
+            UIManager:nextTick(function() self:nextSet() end)
+        end,
+    }
+end
+
+-- The rows of buttons for one set, padded with blank cells so every set has
+-- the same layout and the chevron is always in the last cell.
 function Bar:tableRows(set)
     local multi = #self.sets > 1
     local count = multi and #set - 1 or #set
@@ -107,6 +119,14 @@ function Bar:tableRows(set)
     return rows
 end
 
+function Bar:nextSet()
+    if not self.sets or #self.sets < 2 then return end
+    local old = self.bar_rect
+    self.set_index = self.set_index % #self.sets + 1
+    self:build()
+    self:refresh(old:combine(self.bar_rect))
+end
+
 local function copyButton(b)
     return {
         text = b.text,
@@ -116,6 +136,10 @@ local function copyButton(b)
         callback = b.callback,
         hold_callback = b.hold_callback,
         allow_hold_when_disabled = b.allow_hold_when_disabled,
+        font_size = b.font_size,
+        font_bold = b.font_bold,
+        width = b.width,
+        align = b.align,
     }
 end
 
@@ -134,7 +158,7 @@ function Bar:makeTable(rows, width, shrink)
 end
 
 -- Builds the frame for the current set. All sets get the same width (the
--- widest one needs), so More doesn't make the bar jump around.
+-- widest one needs), so changing sets doesn't make the bar jump.
 function Bar:build()
     local border = math.max(1, self.border)
     local margin = Screen:scaleBySize(6)
@@ -178,14 +202,6 @@ end
 -- Repaints the page (and this bar on top of it) over the given area.
 function Bar:refresh(region)
     UIManager:setDirty(self.hl.dialog, "ui", region)
-end
-
-function Bar:nextSet()
-    if not self.sets or #self.sets < 2 then return end
-    local old = self.bar_rect
-    self.set_index = self.set_index % #self.sets + 1
-    self:build()
-    self:refresh(old:combine(self.bar_rect))
 end
 
 function Bar:insideBar(pos)

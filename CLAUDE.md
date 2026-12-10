@@ -48,9 +48,9 @@ Four modules plus the entry point, all under [fingertips.koplugin/](fingertips.k
 ### [fingertips_bar.lua](fingertips.koplugin/fingertips_bar.lua) — the action bar
 
 - An `InputContainer` shown as a **full-screen transparent layer** so it also sees touches outside the bar. Touches inside the bar return `false` (let buttons handle them); touches outside are routed: tap → close selection, long-press → start a new selection there, pan on a handle → `beginHandleDrag`/`moveHandle`/`endHandleDrag` on the plugin, with the bar hidden and the magnifier restored meanwhile. `moveHandle` gets the raw touch point plus the grab's `dx, dy` from `handleAt`, so the selection edge keeps the offset it was grabbed with (Android-style) instead of sitting under the finger.
-- Splits actions into sets (`Actions.perSet`); every non-final set ends with `More`, which wraps around. Sets are rebuilt on handle drag end because which conditional actions apply may have changed.
-- Sets `hl.highlight_dialog = bar` so KOReader's own highlight actions close this bar when they finish; `onBarClosed` restores state.
-- All sets are built once to measure the widest, so the bar doesn't jump when switching sets. The frame has a small scaled padding: the buttons' own white backgrounds are square, and without the inset they paint over the rounded border's inner corners.
+- **Paged sets with a chevron**: `Actions.perSet` decides how many actions fit on the bar; every set but a lone one ends with a **›** button that shows the next set and wraps around to the first. In one-row mode the chevron's button has a fixed narrow `width` (scaled 42 px) so it doesn't take a whole action cell; with two rows it keeps a full cell so the grid's columns stay aligned. Sets are rebuilt on handle drag end because which conditional actions apply may have changed. Keep `font_size`/`font_bold`/`width` in `copyButton`, or the chevron loses its size when the table is rebuilt.
+- The bar never registers itself as `hl.highlight_dialog`: `main.lua` sets a stand-in proxy there so KOReader's own actions don't close the bar (see the main.lua notes); `onBarClosed` restores the plugin state.
+- The grid of cells (actions, blanks, chevron) is measured across all sets for the widest, so the bar doesn't jump when switching sets. The frame has a small scaled padding: the buttons' own white backgrounds are square, and without the inset they paint over the rounded border's inner corners.
 
 ### [fingertips_actions.lua](fingertips.koplugin/fingertips_actions.lua) — action list
 
@@ -61,7 +61,7 @@ Four modules plus the entry point, all under [fingertips.koplugin/](fingertips.k
 
 ### [fingertips_arrange.lua](fingertips.koplugin/fingertips_arrange.lua) — "Customize menu" screen
 
-- Full-screen settings widget opened over the main menu with `"flashui"` (the menu stays underneath, and e-ink would otherwise not repaint it). Lists actions grouped by set, then hidden ones; tap a row to select, the checkbox zone toggles, Move up/down reorders. Rows/headings/fonts shrink to fit the list.
+- Full-screen settings widget opened over the main menu with `"flashui"` (the menu stays underneath, and e-ink would otherwise not repaint it). Lists actions grouped by set (what each tap of the chevron shows), then hidden ones; tap a row to select, the checkbox zone toggles, Move up/down reorders. Rows/headings/fonts shrink to fit the list.
 - Writes through `Actions.save` / `Actions.setRows`, then rebuilds itself. It needs an open book (`self.ui.highlight`); the menu greys it out otherwise and says so in the label.
 - Hit-testing is manual against stored y-ranges and a checkbox x-boundary (`self.hit`), not child widgets.
 
